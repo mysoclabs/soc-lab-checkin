@@ -43,6 +43,13 @@
       "when": 1795824000000,
       "tag": "0005_pip_v2",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796040000000,
+      "tag": "0006_pip_response_server_only",
+      "breakpoints": true
     }
   ]
 }

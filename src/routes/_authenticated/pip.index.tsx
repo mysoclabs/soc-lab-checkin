@@ -16,8 +16,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useUserRole } from "@/hooks/use-role";
 import { supabase } from "@/integrations/supabase/client";
-import { createPip, listPipManagerOptions, publishPip } from "@/lib/pip.functions";
-import { goalWeightsAddUp, PIP_STATUSES, type PipStatus } from "@/lib/pip-permissions";
+import { createPip, listPipManagerOptions } from "@/lib/pip.functions";
+import { goalWeightsAddUp, pipEndDate, PIP_STATUSES, type PipStatus } from "@/lib/pip-permissions";
 
 export const Route = createFileRoute("/_authenticated/pip/")({
   head: () => ({
@@ -61,7 +61,6 @@ function PipDashboard() {
   const isAdmin = role === "super_admin" || role === "hr_admin";
   const navigate = useNavigate();
   const createFn = useServerFn(createPip);
-  const publishFn = useServerFn(publishPip);
   const managerOptionsFn = useServerFn(listPipManagerOptions);
 
   const plansQuery = useQuery({
@@ -142,17 +141,8 @@ function PipDashboard() {
   }, [plans, search, statusFilter, focusFilter, ownerFilter]);
 
   const createMutation = useMutation({
-    mutationFn: async ({ publish, ...input }: Parameters<typeof createFn>[0]["data"] & { publish: boolean }) => {
-      const { id } = await createFn({ data: input });
-      if (!publish) return { id, published: false };
-      try {
-        await publishFn({ data: { pipId: id } });
-        return { id, published: true };
-      } catch (error) {
-        toast.error(`Saved as draft, but not published: ${error instanceof Error ? error.message : "unknown error"}`);
-        return { id, published: false };
-      }
-    },
+    // One server call creates and publishes, so a failed publish never leaves a draft behind.
+    mutationFn: (input: Parameters<typeof createFn>[0]["data"]) => createFn({ data: input }),
     onSuccess: async ({ id, published }) => {
       await queryClient.invalidateQueries({ queryKey: ["pip-records"] });
       toast.success(published ? "PIP published" : "PIP draft created");
@@ -178,7 +168,7 @@ function PipDashboard() {
   }
 
   function submitCreate(publish: boolean) {
-    const endDate = calculateEndDate(startDate, durationDays);
+    const endDate = pipEndDate(startDate, durationDays);
     createMutation.mutate({
       publish,
       employeeId,
@@ -228,11 +218,13 @@ function PipDashboard() {
     URL.revokeObjectURL(url);
   }
 
-  const filledGoals = goals.filter((goal) => goal.title.trim());
+  // A goal counts once any field is filled, so a half-filled goal is flagged instead of silently dropped.
+  const filledGoals = goals.filter((goal) => [goal.title, goal.kpi, goal.target, goal.description, goal.evidence, goal.dueDate].some((value) => value.trim()));
+  const goalsComplete = filledGoals.every((goal) => goal.title.trim() && goal.kpi.trim() && goal.target.trim());
   const weightTotal = filledGoals.reduce((sum, goal) => sum + goal.weight, 0);
   const weightsOk = goalWeightsAddUp(filledGoals.map((goal) => goal.weight));
   const selectedEmployee = (employeesQuery.data ?? []).find((employee) => employee.id === employeeId);
-  const stepValid = [!!employeeId && !!calculateEndDate(startDate, durationDays) && reviewFrequencyDays >= 1, !!concerns.trim(), weightsOk];
+  const stepValid = [!!employeeId && !!pipEndDate(startDate, durationDays) && reviewFrequencyDays >= 1, !!concerns.trim(), weightsOk && goalsComplete];
   const activeCount = plans.filter((pip) => pip.status === "active" || pip.status === "extended").length;
   const completedCount = plans.filter((pip) => pip.status === "completed").length;
 
@@ -332,7 +324,7 @@ function PipDashboard() {
                 <div className="grid gap-2"><Label>HR owner</Label><Input value={email ?? "Signed-in HR Admin"} readOnly /></div>
                 <div className="grid gap-2"><Label htmlFor="pip-start">Start date</Label><Input id="pip-start" type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} /></div>
                 <div className="grid gap-2"><Label htmlFor="pip-duration">Duration (days)</Label><div className="flex gap-2"><Input id="pip-duration" type="number" min={1} max={365} value={durationDays} onChange={(event) => setDurationDays(Number(event.target.value))} />{[30, 60, 90].map((days) => <Button key={days} type="button" size="sm" variant={durationDays === days ? "default" : "outline"} onClick={() => setDurationDays(days)}>{days}</Button>)}</div></div>
-                <div className="grid gap-2"><Label htmlFor="pip-end">End date</Label><Input id="pip-end" type="date" value={calculateEndDate(startDate, durationDays)} readOnly /></div>
+                <div className="grid gap-2"><Label htmlFor="pip-end">End date</Label><Input id="pip-end" type="date" value={pipEndDate(startDate, durationDays)} readOnly /></div>
                 <div className="grid gap-2"><Label htmlFor="pip-frequency">Review frequency (days)</Label><Input id="pip-frequency" type="number" min={1} max={365} value={reviewFrequencyDays} onChange={(event) => setReviewFrequencyDays(Number(event.target.value))} /></div>
               </div>
             </section>}
@@ -359,7 +351,7 @@ function PipDashboard() {
             </section>}
           </div>
           <DialogFooter className="items-center gap-2 sm:justify-between">
-            <p className={`text-xs ${step < 2 ? "text-muted-foreground" : weightsOk ? "text-success" : "text-destructive"}`}>{step < 2 ? `Step ${step + 1} of ${STEPS.length}` : filledGoals.length ? `Weights total ${weightTotal}%${weightsOk ? "" : " (must be 100%)"}` : "Add a goal to publish"}</p>
+            <p className={`text-xs ${step < 2 ? "text-muted-foreground" : weightsOk && goalsComplete ? "text-success" : "text-destructive"}`}>{step < 2 ? `Step ${step + 1} of ${STEPS.length}` : !goalsComplete ? "Each goal needs a title, KPI and target" : filledGoals.length ? `Weights total ${weightTotal}%${weightsOk ? "" : " (must be 100%)"}` : "Add a goal to publish"}</p>
             <div className="flex flex-wrap gap-2">
               {step === 0 ? <Button variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</Button> : <Button variant="ghost" onClick={() => setStep(step - 1)}>Back</Button>}
               {step < 2 ? <Button onClick={() => setStep(step + 1)} disabled={!stepValid[step]}>Next</Button> : <>
@@ -376,14 +368,6 @@ function PipDashboard() {
 
 function patchGoal<T extends GoalDraft, K extends keyof GoalDraft>(setGoals: React.Dispatch<React.SetStateAction<T[]>>, index: number, key: K, value: GoalDraft[K]) {
   setGoals((current) => current.map((goal, goalIndex) => goalIndex === index ? { ...goal, [key]: value } : goal));
-}
-
-function calculateEndDate(start: string, duration: number) {
-  if (!start || !Number.isFinite(duration) || duration < 1) return "";
-  const date = new Date(`${start}T00:00:00.000Z`);
-  if (Number.isNaN(date.getTime())) return "";
-  date.setUTCDate(date.getUTCDate() + duration - 1);
-  return date.toISOString().slice(0, 10);
 }
 
 function statusLabel(status: PipStatus) {

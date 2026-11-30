@@ -17,7 +17,7 @@ const MAX_BYTES = 10 * 1024 * 1024;
 export function PipDocuments({ pipId, canManage }: { pipId: string; canManage: boolean }) {
   const queryClient = useQueryClient();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [shareNew, setShareNew] = useState(false);
+  const [shareNew, setShareNew] = useState(true);
   const startUploadFn = useServerFn(createPipDocumentUpload);
   const addFn = useServerFn(addPipDocument);
   const urlFn = useServerFn(getPipDocumentUrl);
@@ -65,7 +65,7 @@ export function PipDocuments({ pipId, canManage }: { pipId: string; canManage: b
     {docsQuery.isLoading ? <p className="text-sm text-muted-foreground">Loading documents…</p>
       : docs.length === 0 ? <p className="border-y border-dashed border-border py-8 text-center text-sm text-muted-foreground">No documents{canManage ? " uploaded yet" : " shared with you yet"}.</p>
       : <ul className="divide-y divide-border">{docs.map((doc) => <li key={doc.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-        <div className="flex min-w-0 items-center gap-2"><FileText className="h-4 w-4 shrink-0 text-muted-foreground" /><div className="min-w-0"><p className="truncate text-sm font-medium">{doc.file_name}</p><p className="text-xs text-muted-foreground">{Math.max(1, Math.round(doc.size_bytes / 1024))} KB · {doc.uploaded_by_email} · {formatPipDate(doc.created_at)}</p></div></div>
+        <div className="flex min-w-0 items-center gap-2"><FileText className="h-4 w-4 shrink-0 text-muted-foreground" /><div className="min-w-0"><p className="truncate text-sm font-medium">{doc.file_name}</p><p className="text-xs text-muted-foreground">{Math.max(1, Math.round(doc.size_bytes / 1024))} KB · {doc.uploaded_by_email} · {formatPipDate(doc.created_at)}{canManage && !doc.shared_with_employee && <span className="text-warning"> · Not shared with employee</span>}</p></div></div>
         <div className="flex items-center gap-2">
           {canManage && <div className="flex items-center gap-2"><Switch id={`share-${doc.id}`} checked={doc.shared_with_employee} disabled={share.isPending} onCheckedChange={(shared) => share.mutate({ documentId: doc.id, shared })} /><Label htmlFor={`share-${doc.id}`} className="text-xs">Shared</Label></div>}
           <Button variant="ghost" size="sm" disabled={download.isPending} onClick={() => download.mutate(doc.id)}><Download className="mr-1 h-4 w-4" />Download</Button>

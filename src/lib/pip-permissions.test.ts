@@ -9,6 +9,9 @@ import {
   canViewPip,
   goalWeightsAddUp,
   isPipOwner,
+  pipEndDate,
+  pipProgress,
+  pipReviewDates,
   type PipAccessRecord,
 } from "./pip-permissions";
 
@@ -96,5 +99,34 @@ describe("PIP v2 manager permissions", () => {
   it("an HR Admin who is only the manager is not the owner", () => {
     expect(canViewPip("hr_admin", "mgr-1", "mgr@x.com", managed)).toBe(true);
     expect(isPipOwner("hr_admin", "mgr-1", managed)).toBe(false);
+  });
+});
+
+describe("PIP v2 fixes", () => {
+  it("a draft only goes live through Publish", () => {
+    expect(canChangePipStatus("super_admin", "admin-1", ownedDraft, "active")).toBe(false);
+    expect(canChangePipStatus("super_admin", "admin-1", { ...ownedDraft, status: "completed" }, "active")).toBe(true);
+  });
+
+  it("weights progress by goal weight", () => {
+    expect(pipProgress([{ progress_percent: 100, weight: 80 }, { progress_percent: 0, weight: 20 }])).toBe(80);
+    expect(pipProgress([{ progress_percent: 50, weight: 0 }, { progress_percent: 100, weight: 0 }])).toBe(75);
+    expect(pipProgress([])).toBe(0);
+  });
+
+  it("computes an inclusive end date", () => {
+    expect(pipEndDate("2026-01-01", 30)).toBe("2026-01-30");
+    expect(pipEndDate("2026-02-20", 10)).toBe("2026-03-01");
+    expect(pipEndDate("2026-01-01", 0)).toBe("");
+    expect(pipEndDate("bad", 5)).toBe("");
+  });
+});
+
+describe("PIP review schedule", () => {
+  it("schedules a review every N days up to the end date", () => {
+    expect(pipReviewDates("2026-01-01", "2026-01-30", 14)).toEqual(["2026-01-15", "2026-01-29"]);
+    expect(pipReviewDates("2026-01-01", "2026-01-29", 14)).toEqual(["2026-01-15", "2026-01-29"]);
+    expect(pipReviewDates("2026-01-01", "2026-01-10", 14)).toEqual([]);
+    expect(pipReviewDates("2026-01-01", "2026-01-30", 0)).toEqual([]);
   });
 });

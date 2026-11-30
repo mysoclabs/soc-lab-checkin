@@ -13,6 +13,9 @@ import {
   canViewPip,
   goalWeightsAddUp,
   isPipOwner,
+  pipEndDate,
+  pipProgress,
+  pipReviewDates,
   PIP_STATUSES,
   type PipAccessRecord,
   type PipRole,
@@ -47,7 +50,10 @@ const createPipSchema = z.object({
   consequences: z.string().trim().max(5000).nullable().optional(),
   managerUserId: idSchema.nullable().optional(),
   goals: z.array(goalSchema).max(30),
-}).refine((data) => goalWeightsAddUp(data.goals.map((goal) => goal.weight)), { message: "Goal weights must total 100%", path: ["goals"] });
+  publish: z.boolean().optional(),
+}).refine((data) => goalWeightsAddUp(data.goals.map((goal) => goal.weight)), { message: "Goal weights must total 100%", path: ["goals"] })
+  .refine((data) => data.endDate === pipEndDate(data.startDate, data.durationDays), { message: "End date must match the start date and duration", path: ["endDate"] })
+  .refine((data) => !data.publish || data.goals.length > 0, { message: "Add at least one measurable goal before publishing", path: ["goals"] });
 
 const updatePipSchema = z.object({
   pipId: idSchema,
@@ -59,7 +65,7 @@ const updatePipSchema = z.object({
   performanceConcerns: z.string().trim().min(1).max(5000),
   supportProvided: z.string().trim().max(5000).nullable().optional(),
   consequences: z.string().trim().max(5000).nullable().optional(),
-});
+}).refine((data) => data.endDate === pipEndDate(data.startDate, data.durationDays), { message: "End date must match the start date and duration", path: ["endDate"] });
 
 const goalMutationSchema = goalSchema.extend({
   pipId: idSchema,
@@ -119,7 +125,7 @@ function contextEmail(context: AuthContext) {
 // Unfiltered lookup: every caller must check a permission on the returned record.
 async function loadPip(db: PIPDb, pipId: string) {
   const { data, error } = await db.from("pip_records")
-    .select("id, status, hr_owner_user_id, employee_id, employee_email, employee_name, manager_user_id, start_date, end_date")
+    .select("id, status, hr_owner_user_id, employee_id, employee_email, employee_name, manager_user_id, start_date, end_date, review_frequency_days")
     .eq("id", pipId).maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) throw new Error("PIP not found or you do not have access");
@@ -167,6 +173,48 @@ async function loadManageablePip(
   if (error) throw new Error(error.message);
   if (!data) throw new Error("PIP not found or you do not have access");
   return data as PipAccessRecord;
+}
+
+async function refreshPipProgress(db: PIPDb, pipId: string) {
+  const { data: goals, error } = await db.from("pip_goals").select("progress_percent, weight").eq("pip_id", pipId);
+  if (error) throw new Error(error.message);
+  const { error: updateError } = await db.from("pip_records").update({ progress_percent: pipProgress(goals ?? []) }).eq("id", pipId);
+  if (updateError) throw new Error(updateError.message);
+}
+
+// Creates the scheduled reviews implied by the review frequency, skipping dates that already have one.
+async function scheduleReviews(
+  db: PIPDb,
+  userId: string,
+  pip: { id: string; start_date: string; end_date: string; review_frequency_days: number },
+  after?: string,
+) {
+  const dates = pipReviewDates(pip.start_date, pip.end_date, pip.review_frequency_days).filter((date) => !after || date > after);
+  if (!dates.length) return;
+  const { data: existing, error } = await db.from("pip_checkins").select("scheduled_date").eq("pip_id", pip.id);
+  if (error) throw new Error(error.message);
+  const taken = new Set((existing ?? []).map((row) => row.scheduled_date));
+  const missing = dates.filter((date) => !taken.has(date));
+  if (!missing.length) return;
+  const { error: insertError } = await db.from("pip_checkins").insert(missing.map((scheduled_date) => ({ pip_id: pip.id, scheduled_date, created_by: userId })));
+  if (insertError) throw new Error(insertError.message);
+}
+
+// Everything that follows a plan going live: review schedule, audit entry, notifications.
+async function afterPublish(
+  db: PIPDb,
+  context: AuthContext,
+  pip: { id: string; start_date: string; end_date: string; review_frequency_days: number; employee_email: string; manager_user_id: string | null },
+) {
+  // The plan is already live here, so a scheduling failure is logged rather than reported as a failed publish.
+  await scheduleReviews(db, context.userId, pip).catch((error) => console.error("PIP review schedule failed", error));
+  await writePipAudit(db, context, "pip_published", pip.id, {});
+  await notifyUsers(db, [await findUserIdByEmail(db, pip.employee_email)], {
+    type: "pip_published", title: "A Performance Improvement Plan was shared with you", link: "/my-pip",
+  });
+  await notifyUsers(db, [pip.manager_user_id], {
+    type: "pip_published", title: "You were assigned as manager on a PIP", link: `/pip/${pip.id}`,
+  });
 }
 
 async function writePipAudit(
@@ -222,8 +270,10 @@ export const createPip = createServerFn({ method: "POST" })
       performance_concerns: data.performanceConcerns,
       support_provided: data.supportProvided || null,
       consequences: data.consequences || null,
-      status: "draft",
-    }).select("id").single();
+      // Publishing in the same insert means a failed publish can never leave a stray draft behind.
+      status: data.publish ? "active" : "draft",
+      published_at: data.publish ? new Date().toISOString() : null,
+    }).select("id, start_date, end_date, review_frequency_days, employee_email, manager_user_id").single();
     if (error || !pip) throw new Error(error?.message ?? "Unable to create PIP");
     if (data.goals.length > 0) {
       const { error: goalsError } = await supabaseAdmin.from("pip_goals").insert(
@@ -237,14 +287,18 @@ export const createPip = createServerFn({ method: "POST" })
           supporting_evidence: goal.supporting_evidence ?? null,
         })),
       );
-      if (goalsError) throw new Error(goalsError.message);
+      if (goalsError) {
+        await supabaseAdmin.from("pip_records").delete().eq("id", pip.id);
+        throw new Error(goalsError.message);
+      }
     }
     await writePipAudit(supabaseAdmin, context, "pip_created", pip.id, {
       employee_name: employee.name,
       employee_email: employee.email,
       created_by_role: role,
     });
-    return { id: pip.id };
+    if (data.publish) await afterPublish(supabaseAdmin, context, pip);
+    return { id: pip.id, published: !!data.publish };
   });
 
 export const updatePip = createServerFn({ method: "POST" })
@@ -278,23 +332,18 @@ export const publishPip = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const pip = await loadManageablePip(supabaseAdmin, role, context.userId, data.pipId);
     if (!canPublishPip(role, context.userId, pip)) throw new Error("Only the assigned HR Admin or Super Admin can publish a draft PIP");
-    const { count, error: countError } = await supabaseAdmin
-      .from("pip_goals")
-      .select("id", { count: "exact", head: true })
-      .eq("pip_id", data.pipId);
-    if (countError) throw new Error(countError.message);
-    if (!count) throw new Error("Add at least one measurable goal before publishing");
+    const { data: plan, error: planError } = await supabaseAdmin.from("pip_records")
+      .select("id, start_date, end_date, review_frequency_days, employee_email, manager_user_id").eq("id", data.pipId).single();
+    if (planError || !plan) throw new Error(planError?.message ?? "PIP not found");
+    const { data: goals, error: goalsError } = await supabaseAdmin.from("pip_goals").select("weight").eq("pip_id", data.pipId);
+    if (goalsError) throw new Error(goalsError.message);
+    if (!goals?.length) throw new Error("Add at least one measurable goal before publishing");
+    if (!goalWeightsAddUp(goals.map((goal) => Number(goal.weight)))) throw new Error("Goal weights must total 100% before publishing");
     const { error } = await supabaseAdmin.from("pip_records")
       .update({ status: "active", published_at: new Date().toISOString() })
       .eq("id", data.pipId);
     if (error) throw new Error(error.message);
-    await writePipAudit(supabaseAdmin, context, "pip_published", data.pipId, {});
-    await notifyUsers(supabaseAdmin, [await findUserIdByEmail(supabaseAdmin, pip.employee_email)], {
-      type: "pip_published", title: "A Performance Improvement Plan was shared with you", link: "/my-pip",
-    });
-    await notifyUsers(supabaseAdmin, [pip.manager_user_id], {
-      type: "pip_published", title: "You were assigned as manager on a PIP", link: `/pip/${data.pipId}`,
-    });
+    await afterPublish(supabaseAdmin, context, plan);
     return { ok: true };
   });
 
@@ -344,13 +393,7 @@ export const upsertPipGoal = createServerFn({ method: "POST" })
       if (error || !created) throw new Error(error?.message ?? "Unable to add goal");
       goalId = created.id;
     }
-    const { data: goals, error: goalsError } = await supabaseAdmin.from("pip_goals")
-      .select("progress_percent").eq("pip_id", data.pipId);
-    if (goalsError) throw new Error(goalsError.message);
-    const progress = goals?.length
-      ? Math.round(goals.reduce((sum, goal) => sum + goal.progress_percent, 0) / goals.length)
-      : 0;
-    await supabaseAdmin.from("pip_records").update({ progress_percent: progress }).eq("id", data.pipId);
+    await refreshPipProgress(supabaseAdmin, data.pipId);
     await writePipAudit(supabaseAdmin, context, data.goalId ? "pip_goal_updated" : "pip_goal_added", data.pipId, {
       goal_id: goalId,
       title: data.title,
@@ -368,9 +411,7 @@ export const deletePipGoal = createServerFn({ method: "POST" })
     if (!canManagePipGoals(role, context.userId, pip)) throw new Error("You cannot remove goals from this PIP");
     const { error } = await supabaseAdmin.from("pip_goals").delete().eq("id", data.goalId).eq("pip_id", data.pipId);
     if (error) throw new Error(error.message);
-    const { data: goals } = await supabaseAdmin.from("pip_goals").select("progress_percent").eq("pip_id", data.pipId);
-    const progress = goals?.length ? Math.round(goals.reduce((sum, goal) => sum + goal.progress_percent, 0) / goals.length) : 0;
-    await supabaseAdmin.from("pip_records").update({ progress_percent: progress }).eq("id", data.pipId);
+    await refreshPipProgress(supabaseAdmin, data.pipId);
     await writePipAudit(supabaseAdmin, context, "pip_goal_removed", data.pipId, { goal_id: data.goalId });
     return { ok: true };
   });
@@ -383,18 +424,23 @@ export const upsertPipCheckin = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const pip = await loadPip(supabaseAdmin, data.pipId);
     if (!canReviewPip(role, context.userId, pip)) throw new Error("You cannot manage reviews for this PIP");
+    let completedAt: string | null = null;
+    if (data.checkinId) {
+      const { data: existing, error: lookupError } = await supabaseAdmin.from("pip_checkins")
+        .select("completed_at").eq("id", data.checkinId).eq("pip_id", data.pipId).maybeSingle();
+      if (lookupError || !existing) throw new Error("Review not found");
+      completedAt = existing.completed_at;
+    }
     const payload = {
       scheduled_date: data.scheduledDate,
-      completed_at: data.completed ? new Date().toISOString() : null,
+      // Keep when the review was first marked held; editing it later must not move that date.
+      completed_at: data.completed ? completedAt ?? new Date().toISOString() : null,
       progress_percent: data.progressPercent,
       rating: data.rating,
       shared_summary: data.sharedSummary,
       hr_feedback: data.hrFeedback,
     };
     if (data.checkinId) {
-      const { data: existing, error: lookupError } = await supabaseAdmin.from("pip_checkins")
-        .select("id").eq("id", data.checkinId).eq("pip_id", data.pipId).maybeSingle();
-      if (lookupError || !existing) throw new Error("Review not found");
       const { error } = await supabaseAdmin.from("pip_checkins").update(payload).eq("id", data.checkinId);
       if (error) throw new Error(error.message);
     } else {
@@ -451,6 +497,7 @@ export const setPipStatus = createServerFn({ method: "POST" })
     }
     if (data.status === "extended" && !data.endDate) throw new Error("Choose the revised end date");
     if (data.status === "extended" && !data.reason?.trim()) throw new Error("Add a reason for extending this PIP");
+    if (data.status === "extended" && data.endDate && data.endDate <= pip.end_date) throw new Error("The new end date must be after the current end date");
     const isClosed = ["completed", "unsuccessful", "cancelled"].includes(data.status);
     const update: Database["public"]["Tables"]["pip_records"]["Update"] = {
       status: data.status,
@@ -465,6 +512,10 @@ export const setPipStatus = createServerFn({ method: "POST" })
     if (data.status === "active") update.published_at = new Date().toISOString();
     const { error } = await supabaseAdmin.from("pip_records").update(update).eq("id", data.pipId);
     if (error) throw new Error(error.message);
+    // Continue the review schedule into the added days.
+    if (data.status === "extended" && data.endDate) {
+      await scheduleReviews(supabaseAdmin, context.userId, { ...pip, end_date: data.endDate }, pip.end_date);
+    }
     await writePipAudit(supabaseAdmin, context, `pip_status_${data.status}`, data.pipId, {
       reason: data.reason ?? null,
       end_date: data.endDate ?? null,
@@ -487,12 +538,19 @@ export const deletePip = createServerFn({ method: "POST" })
     const { data: pip, error: lookupError } = await supabaseAdmin.from("pip_records")
       .select("employee_name, status").eq("id", data.pipId).maybeSingle();
     if (lookupError || !pip) throw new Error("PIP not found");
+    const { data: docs, error: docsError } = await supabaseAdmin.from("pip_documents").select("storage_path").eq("pip_id", data.pipId);
+    if (docsError) throw new Error(docsError.message);
     await writePipAudit(supabaseAdmin, context, "pip_deleted", data.pipId, {
       employee_name: pip.employee_name,
       status: pip.status,
     });
     const { error } = await supabaseAdmin.from("pip_records").delete().eq("id", data.pipId);
     if (error) throw new Error(error.message);
+    // The rows cascade with the plan; the stored files do not.
+    if (docs?.length) {
+      const { error: storageError } = await supabaseAdmin.storage.from("pip-documents").remove(docs.map((doc) => doc.storage_path));
+      if (storageError) console.error("PIP document files not removed", storageError.message);
+    }
     return { ok: true };
   });
 export const listPipManagerOptions = createServerFn({ method: "GET" })
@@ -665,4 +723,43 @@ export const getPipAttendance = createServerFn({ method: "POST" })
     const counts: Record<string, number> = {};
     for (const row of rows ?? []) counts[row.status] = (counts[row.status] ?? 0) + 1;
     return { from: pip.start_date, to, total: rows?.length ?? 0, counts };
+  });
+
+// The employee's acknowledgement and response. The server sets the acknowledgement time so it cannot be backdated.
+export const savePipResponse = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: unknown) => z.object({
+    pipId: idSchema,
+    response: z.string().trim().max(5000).nullable(),
+    acknowledge: z.boolean(),
+  }).parse(data))
+  .handler(async ({ data, context }) => {
+    const email = contextEmail(context);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const pip = await loadPip(supabaseAdmin, data.pipId);
+    if (pip.status === "draft" || !email || pip.employee_email.toLowerCase() !== email.toLowerCase()) {
+      throw new Error("Only the employee on this PIP can respond to it");
+    }
+    const { data: existing, error: lookupError } = await supabaseAdmin.from("pip_employee_responses")
+      .select("id, response, acknowledged_at").eq("pip_id", data.pipId).maybeSingle();
+    if (lookupError) throw new Error(lookupError.message);
+    // Once acknowledged it stays acknowledged, with the original time.
+    const acknowledgedAt = existing?.acknowledged_at ?? (data.acknowledge ? new Date().toISOString() : null);
+    const response = data.response || null;
+    const { error } = existing
+      ? await supabaseAdmin.from("pip_employee_responses").update({ response, acknowledged_at: acknowledgedAt }).eq("id", existing.id)
+      : await supabaseAdmin.from("pip_employee_responses").insert({ pip_id: data.pipId, response, acknowledged_at: acknowledgedAt, created_by: context.userId });
+    if (error) throw new Error(error.message);
+    const newlyAcknowledged = !existing?.acknowledged_at && !!acknowledgedAt;
+    const responseChanged = (existing?.response ?? null) !== response;
+    if (newlyAcknowledged) await writePipAudit(supabaseAdmin, context, "pip_acknowledged", data.pipId, {});
+    if (responseChanged) await writePipAudit(supabaseAdmin, context, "pip_response_saved", data.pipId, {});
+    if (newlyAcknowledged || responseChanged) {
+      await notifyUsers(supabaseAdmin, [pip.hr_owner_user_id, pip.manager_user_id], {
+        type: newlyAcknowledged ? "pip_acknowledged" : "pip_response",
+        title: newlyAcknowledged ? `${pip.employee_name} acknowledged their PIP` : `${pip.employee_name} responded to their PIP`,
+        link: `/pip/${data.pipId}`,
+      });
+    }
+    return { ok: true, acknowledgedAt };
   });
