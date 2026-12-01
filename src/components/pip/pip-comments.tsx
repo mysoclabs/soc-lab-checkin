@@ -24,7 +24,7 @@ export function PipComments({ pipId }: { pipId: string }) {
   });
   const add = useMutation({
     mutationFn: () => addFn({ data: { pipId, body } }),
-    onSuccess: async () => { setBody(""); await queryClient.invalidateQueries({ queryKey: ["pip-comments", pipId] }); },
+    onSuccess: () => { setBody(""); void queryClient.invalidateQueries({ queryKey: ["pip-comments", pipId] }); },
     onError: (error) => toast.error(error instanceof Error ? error.message : "Unable to add comment"),
   });
   const comments = commentsQuery.data ?? [];

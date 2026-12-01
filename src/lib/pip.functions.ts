@@ -588,23 +588,26 @@ export const addPipComment = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) => z.object({ pipId: idSchema, body: z.string().trim().min(1).max(3000) }).parse(data))
   .handler(async ({ data, context }) => {
-    const role = await getPipRole(context);
     const email = contextEmail(context);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const pip = await loadPip(supabaseAdmin, data.pipId);
+    const [role, pip] = await Promise.all([getPipRole(context), loadPip(supabaseAdmin, data.pipId)]);
     if (!canViewPip(role, context.userId, email, pip)) throw new Error("PIP not found or you do not have access");
     const authorRole = isPipOwner(role, context.userId, pip) ? "HR" : pip.manager_user_id === context.userId ? "Manager" : "Employee";
     const { error } = await supabaseAdmin.from("pip_comments").insert({
       pip_id: data.pipId, body: data.body, author_user_id: context.userId, author_email: email, author_role: authorRole,
     });
     if (error) throw new Error(error.message);
-    await writePipAudit(supabaseAdmin, context, "pip_comment_added", data.pipId, { author_role: authorRole });
-    const employeeId = pip.status === "draft" ? null : await findUserIdByEmail(supabaseAdmin, pip.employee_email);
+    // An "Employee" author is the plan's employee, so skip the slow auth-user scan in that case.
+    const employeeId = authorRole === "Employee" ? context.userId
+      : pip.status === "draft" ? null : await findUserIdByEmail(supabaseAdmin, pip.employee_email);
     const staff = [pip.hr_owner_user_id, pip.manager_user_id].filter((id) => id !== context.userId && id !== employeeId);
-    await notifyUsers(supabaseAdmin, staff, { type: "pip_comment", title: `New comment on ${pip.employee_name}'s PIP`, link: `/pip/${data.pipId}` });
-    if (employeeId !== context.userId) {
-      await notifyUsers(supabaseAdmin, [employeeId], { type: "pip_comment", title: "New comment on your PIP", link: "/my-pip" });
-    }
+    await Promise.all([
+      writePipAudit(supabaseAdmin, context, "pip_comment_added", data.pipId, { author_role: authorRole }),
+      notifyUsers(supabaseAdmin, staff, { type: "pip_comment", title: `New comment on ${pip.employee_name}'s PIP`, link: `/pip/${data.pipId}` }),
+      employeeId !== context.userId
+        ? notifyUsers(supabaseAdmin, [employeeId], { type: "pip_comment", title: "New comment on your PIP", link: "/my-pip" })
+        : null,
+    ]);
     return { ok: true };
   });
 
