@@ -27,14 +27,25 @@ export function PipStatusBadge({ status }: { status: PipStatus }) {
   return <Badge variant="secondary" className={colorClass}>{statusLabels[status]}</Badge>;
 }
 
-const goalStatuses: Record<string, { label: string; className: string }> = {
-  complete: { label: "Met", className: "bg-success/15 text-success" },
+export type GoalStatus = "not_started" | "in_progress" | "complete";
+
+// Goal status follows the goal's own progress: 0% is not started, 1-99% is in progress, 100% is complete.
+// The rating never decides completion, and a completed goal never closes the PIP on its own.
+// Always derive this for display: the stored pip_goals.status column can be stale.
+export function goalStatusFromProgress(progress: number | null | undefined): GoalStatus {
+  const value = Number(progress ?? 0);
+  if (!Number.isFinite(value) || value <= 0) return "not_started";
+  return value >= 100 ? "complete" : "in_progress";
+}
+
+const goalStatuses: Record<GoalStatus, { label: string; className: string }> = {
+  complete: { label: "Completed", className: "bg-success/15 text-success" },
   in_progress: { label: "In progress", className: "bg-warning/15 text-warning" },
   not_started: { label: "Not started", className: "bg-muted text-muted-foreground" },
 };
 
-export function GoalStatusBadge({ status }: { status: string }) {
-  const { label, className } = goalStatuses[status] ?? goalStatuses.not_started;
+export function GoalStatusBadge({ progress }: { progress: number | null | undefined }) {
+  const { label, className } = goalStatuses[goalStatusFromProgress(progress)];
   return <Badge variant="secondary" className={className}>{label}</Badge>;
 }
 

@@ -9,7 +9,7 @@ import { RoleGuard } from "@/components/role-guard";
 import { AttendanceEvidence } from "@/components/pip/attendance-evidence";
 import { PipComments } from "@/components/pip/pip-comments";
 import { PipDocuments } from "@/components/pip/pip-documents";
-import { GoalStatusBadge, PipMetric, PipProgress, PipStatusBadge, formatPipDate, formatPipStatus } from "@/components/pip/pip-ui";
+import { GoalStatusBadge, PipMetric, PipProgress, PipStatusBadge, formatPipDate, formatPipStatus, goalStatusFromProgress } from "@/components/pip/pip-ui";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -162,7 +162,7 @@ function PipDetail() {
   const saveGoal = useMutation({ mutationFn: (input: Omit<GoalRow, "id"> & { goalId?: string }) => createGoalFn({ data: {
     pipId: id, goalId: input.goalId, title: input.title, description: input.description || null, kpi: input.kpi, target: input.target,
     weight: input.weight, due_date: input.due_date || null, supporting_evidence: input.supporting_evidence || null,
-    progress_percent: input.progress_percent, status: input.status as "not_started" | "in_progress" | "complete", rating: input.rating, shared_feedback: input.shared_feedback || null,
+    progress_percent: input.progress_percent, status: goalStatusFromProgress(input.progress_percent), rating: input.rating, shared_feedback: input.shared_feedback || null,
   } }), ...mutationOptions, onSuccess: async () => { setGoalOpen(false); setGoalForm(newGoal()); await mutationOptions.onSuccess(); } });
   const removeGoal = useMutation({ mutationFn: (goalId: string) => deleteGoalFn({ data: { pipId: id, goalId } }), ...mutationOptions });
   const saveReview = useMutation({ mutationFn: (input: ReviewRow) => checkinFn({ data: {
@@ -195,12 +195,14 @@ function PipDetail() {
   const weightTotal = goals.reduce((sum, goal) => sum + Number(goal.weight), 0);
   // Goal progress wins once goals are scored; until then the latest held review is the best signal.
   const averageProgress = goalProgress || latestHeldReview?.progress_percent || 0;
-  const goalsMet = goals.filter((goal) => goal.status === "complete").length;
+  const goalsMet = goals.filter((goal) => goalStatusFromProgress(goal.progress_percent) === "complete").length;
   const ratings = [...goals, ...reviews.filter((review) => review.completed_at)].flatMap((item) => item.rating ? [item.rating] : []);
   const averageRating = ratings.length ? (ratings.reduce((sum, rating) => sum + rating, 0) / ratings.length).toFixed(1) : null;
   const today = new Date().toISOString().slice(0, 10);
   const nextReview = reviews.find((review) => !review.completed_at && review.scheduled_date >= today)?.scheduled_date;
   const isRunning = pip.status === "active" || pip.status === "extended";
+  // A closed PIP keeps the acknowledgement and response visible to the employee, but no longer editable.
+  const isPipClosed = pip.status === "completed" || pip.status === "unsuccessful";
   const daysLeft = Math.max(0, differenceInCalendarDays(parseISO(pip.end_date), new Date()));
   const durationDays = differenceInCalendarDays(parseISO(pip.end_date), parseISO(pip.start_date)) + 1;
   const backTo = isAdmin || isManager ? "/pip" : "/my-pip";
@@ -291,7 +293,7 @@ function PipDetail() {
           {pip.extension_reason && <div><p className="text-xs text-muted-foreground">Extension reason</p><p className="mt-1 whitespace-pre-wrap text-sm">{pip.extension_reason}</p></div>}
           {pip.close_reason && <div><p className="text-xs text-muted-foreground">Outcome note</p><p className="mt-1 text-sm">{pip.close_reason}</p></div>}
           {!isEmployeeView && <AttendanceEvidence pipId={id} />}
-        {isEmployeeView && <EmployeeResponseForm responseText={employeeText} setResponseText={setEmployeeText} acknowledged={employeeAcknowledge} setAcknowledged={setEmployeeAcknowledge} savedAt={response?.acknowledged_at ?? null} saving={saveEmployeeResponse.isPending} onSave={() => saveEmployeeResponse.mutate()} />}
+        {isEmployeeView && <EmployeeResponseForm responseText={employeeText} setResponseText={setEmployeeText} acknowledged={employeeAcknowledge} setAcknowledged={setEmployeeAcknowledge} savedAt={response?.acknowledged_at ?? null} savedResponse={response?.response ?? null} saving={saveEmployeeResponse.isPending} onSave={() => saveEmployeeResponse.mutate()} readOnly={isPipClosed} />}
         </TabsContent>
         <TabsContent value="goals" className="pt-4">
         <section className="space-y-4">
@@ -299,7 +301,7 @@ function PipDetail() {
           {goalsQuery.isLoading ? <p className="py-5 text-sm text-muted-foreground">Loading goals…</p> : goals.length === 0 ? <div className="border-y border-dashed border-border py-8 text-center"><p className="font-medium">No goals added yet</p>{canManageGoals && <p className="mt-1 text-sm text-muted-foreground">Add a measurable KPI and target before publishing.</p>}</div> : <Card><CardContent className="divide-y divide-border p-0">{goals.map((goal) => <div key={goal.id} className="space-y-2 p-4">
             <div className="grid gap-2 sm:grid-cols-[1fr_auto_auto_8rem_auto] sm:items-center sm:gap-4">
               <div className="min-w-0"><p className="text-sm font-medium">{goal.title}</p><p className="text-xs text-muted-foreground">{goal.kpi} · Target {goal.target} · Weight {goal.weight}%{goal.due_date ? ` · Due ${formatPipDate(goal.due_date)}` : ""}</p></div>
-              <GoalStatusBadge status={goal.status} />
+              <GoalStatusBadge progress={goal.progress_percent} />
               <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Star className="h-3.5 w-3.5 text-warning" />Rating {goal.rating ?? "–"}/5</span>
               <PipProgress value={goal.progress_percent} compact />
               {canReview ? <div className="flex gap-1"><Button variant="ghost" size="sm" onClick={() => openEditGoal(goal)}>{canManageGoals ? "Edit" : "Update"}</Button>{canManageGoals && <Button variant="ghost" size="icon" aria-label={`Remove ${goal.title}`} onClick={() => removeGoal.mutate(goal.id)}><Trash2 className="h-4 w-4" /></Button>}</div> : <span />}
@@ -354,6 +356,31 @@ function Info({ label, value }: { label: string; value: string }) {
   return <div className="min-w-0"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 break-words text-sm font-medium">{value}</p></div>;
 }
 
-function EmployeeResponseForm({ responseText, setResponseText, acknowledged, setAcknowledged, savedAt, saving, onSave }: { responseText: string; setResponseText: (value: string) => void; acknowledged: boolean; setAcknowledged: (value: boolean) => void; savedAt: string | null; saving: boolean; onSave: () => void }) {
+function EmployeeResponseForm({ responseText, setResponseText, acknowledged, setAcknowledged, savedAt, savedResponse, saving, onSave, readOnly }: { responseText: string; setResponseText: (value: string) => void; acknowledged: boolean; setAcknowledged: (value: boolean) => void; savedAt: string | null; savedResponse: string | null; saving: boolean; onSave: () => void; readOnly: boolean }) {
+  if (readOnly) {
+    return (
+      <section className="space-y-4 border-t border-border pt-6">
+        <div>
+          <h2 className="flex items-center gap-2 text-lg font-semibold"><MessageSquareText className="h-4 w-4 text-primary" />Your acknowledgement and response</h2>
+          <p className="text-sm text-muted-foreground">Your response is visible to the assigned HR Admin and Super Admin.</p>
+        </div>
+        <div className="rounded-lg border border-border bg-muted/40 p-4">
+          <p className="text-sm text-muted-foreground">This PIP has been closed. Your acknowledgement and response are available for reference.</p>
+        </div>
+        <div>
+          <p className="text-xs text-muted-foreground">Acknowledgement</p>
+          {savedAt
+            ? <p className="mt-1 flex items-center gap-1 text-sm"><CheckCircle2 className="h-4 w-4 text-success" />Acknowledged {formatPipDate(savedAt)}</p>
+            : <p className="mt-1 text-sm text-muted-foreground">Not acknowledged.</p>}
+        </div>
+        <div>
+          <p className="text-xs text-muted-foreground">Your response</p>
+          {savedResponse?.trim()
+            ? <p className="mt-1 whitespace-pre-wrap text-sm">{savedResponse}</p>
+            : <p className="mt-1 text-sm text-muted-foreground">No response was submitted for this PIP.</p>}
+        </div>
+      </section>
+    );
+  }
   return <section className="space-y-4 border-t border-border pt-6"><div><h2 className="flex items-center gap-2 text-lg font-semibold"><MessageSquareText className="h-4 w-4 text-primary" />Your acknowledgement and response</h2><p className="text-sm text-muted-foreground">Your response is visible to the assigned HR Admin and Super Admin.</p></div><div className="flex items-start gap-3"><Checkbox id="pip-acknowledge" checked={acknowledged} disabled={!!savedAt} onCheckedChange={(checked) => setAcknowledged(checked === true)} /><Label htmlFor="pip-acknowledge" className="leading-5">I acknowledge that I have reviewed this performance plan.</Label></div><Textarea aria-label="Your PIP response" rows={4} value={responseText} onChange={(event) => setResponseText(event.target.value)} placeholder="Add a response or share context for your HR review." /><div className="flex flex-wrap items-center justify-between gap-3"><span className="text-xs text-muted-foreground">{savedAt ? `Acknowledged ${formatPipDate(savedAt)}` : "You can update your response at any time."}</span><Button onClick={onSave} disabled={saving}><CheckCircle2 className="mr-2 h-4 w-4" />Save response</Button></div></section>;
 }

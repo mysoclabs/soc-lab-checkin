@@ -2,15 +2,18 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useMemo, useState } from "react";
-import { CalendarClock, CheckCircle2, ClipboardList, Download, Plus, Search, Star, Target } from "lucide-react";
+import { CalendarClock, Check, CheckCircle2, ChevronsUpDown, ClipboardList, Download, Plus, Search, Star, Target, X } from "lucide-react";
 import { toast } from "sonner";
 import { RoleGuard } from "@/components/role-guard";
 import { PipMetric, PipProgress, PipStatusBadge, formatPipDate, formatPipStatus } from "@/components/pip/pip-ui";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,6 +21,7 @@ import { useUserRole } from "@/hooks/use-role";
 import { supabase } from "@/integrations/supabase/client";
 import { createPip, listPipManagerOptions } from "@/lib/pip.functions";
 import { goalWeightsAddUp, pipEndDate, PIP_STATUSES, type PipStatus } from "@/lib/pip-permissions";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/pip/")({
   head: () => ({
@@ -34,10 +38,118 @@ export const Route = createFileRoute("/_authenticated/pip/")({
   component: () => <RoleGuard allow={["super_admin", "hr_admin", "employee", "founder", "finance"]}><PipDashboard /></RoleGuard>,
 });
 
-type GoalDraft = { title: string; description: string; kpi: string; target: string; weight: number; dueDate: string; evidence: string };
+type GoalDraft = { titleOption: string; title: string; kpiOption: string; kpi: string; description: string; target: string; weight: number; dueDate: string; evidence: string };
 type EmployeeOption = { id: string; name: string; email: string; department: string | null; designation: string | null };
-const blankGoal = (weight = 100): GoalDraft => ({ title: "", description: "", kpi: "", target: "", weight, dueDate: "", evidence: "" });
+const blankGoal = (weight = 100): GoalDraft => ({ titleOption: "", title: "", kpiOption: "", kpi: "", description: "", target: "", weight, dueDate: "", evidence: "" });
 const STEPS = ["Employee and dates", "Reason and support", "Goals and review"] as const;
+
+const OTHER_OPTION = "Other";
+// createPip validates focusAreas with .max(10), so the picker stops at ten.
+const FOCUS_AREA_LIMIT = 10;
+// support_provided is a single text column, so multi-select answers are joined into one string.
+const SUPPORT_SEPARATOR = ", ";
+// A focus area is capped at 80 characters by the createPip schema.
+const FOCUS_AREA_MAX_LENGTH = 80;
+
+const FOCUS_AREA_OPTIONS = [
+  "Task Completion & Timely Delivery",
+  "Quality of Work & Accuracy",
+  "Technical Knowledge & Skill Development",
+  "Analytical & Problem-Solving Skills",
+  "Professional Communication",
+  "Teamwork & Collaboration",
+  "Technical Documentation",
+  "Task Ownership & Accountability",
+  "Work Efficiency & Productivity",
+  "Learning & Adaptability",
+  "Coding Standards & Best Practices",
+  "Testing & Quality Assurance",
+  "Security Awareness & Best Practices",
+  "Planning & Prioritization",
+  "Attendance & Professional Discipline",
+  OTHER_OPTION,
+] as const;
+
+const REASON_OPTIONS = [
+  "Repeatedly failing to complete assigned tasks within deadlines.",
+  "Delivering work with frequent errors or quality issues.",
+  "Lacking the technical skills required for assigned responsibilities.",
+  "Difficulty identifying issues and developing effective solutions.",
+  "Ineffective communication with team members or stakeholders.",
+  "Difficulty collaborating and coordinating with team members.",
+  "Incomplete or inaccurate technical documentation.",
+  "Lack of ownership and accountability for assigned tasks.",
+  "Consistently lower productivity than expected.",
+  "Slow adaptation to new tools, technologies or processes.",
+  "Not following established coding standards and development practices.",
+  "Insufficient testing or repeated failure to identify defects.",
+  "Not following required security practices and guidelines.",
+  "Difficulty managing workload and prioritizing tasks.",
+  "Repeated attendance or punctuality issues.",
+  "Consistent underperformance against role expectations.",
+  "Failure to meet agreed performance objectives.",
+  "Lack of improvement despite previous feedback.",
+  OTHER_OPTION,
+] as const;
+
+const SUPPORT_OPTIONS = [
+  "Regular manager guidance",
+  "Weekly one-to-one meetings",
+  "Technical training",
+  "Mentoring support",
+  "Additional learning resources",
+  "Code reviews and feedback",
+  "Task prioritization assistance",
+  "Performance review meetings",
+  "Additional technical assistance",
+  OTHER_OPTION,
+] as const;
+
+const CONSEQUENCE_OPTIONS = [
+  "Extend the PIP period, subject to HR approval.",
+  "Conduct an additional performance review.",
+  "Reassignment, subject to company policy.",
+  "Further action as per company policy.",
+  OTHER_OPTION,
+] as const;
+
+const GOAL_TITLE_OPTIONS = [
+  "Improve Task Completion and Delivery",
+  "Improve Code Quality",
+  "Enhance Technical Skills",
+  "Improve Problem-Solving Ability",
+  "Improve Documentation Quality",
+  "Improve Communication and Collaboration",
+  "Strengthen Security Practices",
+  "Improve Testing and Defect Identification",
+  "Improve Incident Analysis and Resolution",
+  "Improve Work Efficiency and Productivity",
+  "Follow Development Standards and Best Practices",
+  "Improve Task Ownership and Accountability",
+  OTHER_OPTION,
+] as const;
+
+// Each goal offers only the KPIs that measure it; Other is available everywhere.
+const GOAL_KPI_OPTIONS: Record<string, readonly string[]> = {
+  "Improve Task Completion and Delivery": ["On-time task completion rate", "Number of overdue tasks", "Percentage of assigned tasks completed", OTHER_OPTION],
+  "Improve Code Quality": ["Number of defects identified during code review", "Code review compliance", "Reduction in repeated coding issues", OTHER_OPTION],
+  "Enhance Technical Skills": ["Completion of assigned technical training", "Practical technical assessment score", "Successful completion of assigned technical tasks", OTHER_OPTION],
+  "Improve Problem-Solving Ability": ["Time taken to resolve assigned issues", "Number of issues resolved successfully", "Quality of proposed solutions", OTHER_OPTION],
+  "Improve Documentation Quality": ["Documentation completion rate", "Documentation accuracy", "Timely updating of technical documentation", OTHER_OPTION],
+  "Improve Communication and Collaboration": ["Timely status updates", "Participation in team discussions", "Completion of assigned collaborative tasks", OTHER_OPTION],
+  "Strengthen Security Practices": ["Security checklist compliance", "Number of security issues identified and resolved", "Compliance with security guidelines", OTHER_OPTION],
+  "Improve Testing and Defect Identification": ["Test case execution rate", "Test coverage", "Defect detection rate", OTHER_OPTION],
+  "Improve Incident Analysis and Resolution": ["Average incident resolution time", "Incident analysis accuracy", "Successful incident resolution rate", OTHER_OPTION],
+  "Improve Work Efficiency and Productivity": ["Tasks completed within agreed timelines", "Work completion efficiency", "Reduction in repeated rework", OTHER_OPTION],
+  "Follow Development Standards and Best Practices": ["Coding standards compliance", "Code review feedback compliance", "Reduction in maintainability issues", OTHER_OPTION],
+  "Improve Task Ownership and Accountability": ["Timely task status updates", "Completion of assigned responsibilities", "Follow-through on assigned tasks", OTHER_OPTION],
+};
+
+// A goal titled Other takes a free-text KPI, so it has no fixed option list.
+function kpiOptionsFor(goalOption: string): readonly string[] {
+  if (!goalOption || goalOption === OTHER_OPTION) return [];
+  return GOAL_KPI_OPTIONS[goalOption] ?? [OTHER_OPTION];
+}
 
 function PipDashboard() {
   const queryClient = useQueryClient();
@@ -50,14 +162,30 @@ function PipDashboard() {
   const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
   const [durationDays, setDurationDays] = useState(30);
   const [reviewFrequencyDays, setReviewFrequencyDays] = useState(14);
-  const [focusText, setFocusText] = useState("");
-  const [concerns, setConcerns] = useState("");
-  const [supportProvided, setSupportProvided] = useState("");
+  const [focusAreas, setFocusAreas] = useState<string[]>([]);
+  const [focusOther, setFocusOther] = useState("");
+  const [reason, setReason] = useState("");
+  const [reasonOther, setReasonOther] = useState("");
+  const [supportProvided, setSupportProvided] = useState<string[]>([]);
+  const [supportOther, setSupportOther] = useState("");
   const [consequences, setConsequences] = useState("");
+  const [consequencesOther, setConsequencesOther] = useState("");
   const [goals, setGoals] = useState<GoalDraft[]>([blankGoal()]);
   const [managerUserId, setManagerUserId] = useState("none");
   const [step, setStep] = useState(0);
   const { email, userId, role } = useUserRole();
+  // Selections are serialised into the exact shapes createPip expects: an array for focus areas,
+  // and one plain string for reason, support and consequences. Existing records use the same shapes.
+  const focusAreaValues = [
+    ...focusAreas.filter((value) => value !== OTHER_OPTION),
+    ...(focusAreas.includes(OTHER_OPTION) && focusOther.trim() ? [focusOther.trim()] : []),
+  ];
+  const reasonValue = reason === OTHER_OPTION ? reasonOther.trim() : reason;
+  const supportValue = [
+    ...supportProvided.filter((value) => value !== OTHER_OPTION),
+    ...(supportProvided.includes(OTHER_OPTION) && supportOther.trim() ? [supportOther.trim()] : []),
+  ].join(SUPPORT_SEPARATOR);
+  const consequencesValue = consequences === OTHER_OPTION ? consequencesOther.trim() : consequences;
   const isAdmin = role === "super_admin" || role === "hr_admin";
   const navigate = useNavigate();
   const createFn = useServerFn(createPip);
@@ -158,10 +286,14 @@ function PipDashboard() {
     setStartDate(new Date().toISOString().slice(0, 10));
     setDurationDays(30);
     setReviewFrequencyDays(14);
-    setFocusText("");
-    setConcerns("");
-    setSupportProvided("");
+    setFocusAreas([]);
+    setFocusOther("");
+    setReason("");
+    setReasonOther("");
+    setSupportProvided([]);
+    setSupportOther("");
     setConsequences("");
+    setConsequencesOther("");
     setGoals([blankGoal()]);
     setManagerUserId("none");
     setStep(0);
@@ -176,10 +308,10 @@ function PipDashboard() {
       durationDays,
       endDate,
       reviewFrequencyDays,
-      focusAreas: focusText.split(/[\n,]+/).map((value) => value.trim()).filter(Boolean),
-      performanceConcerns: concerns,
-      supportProvided: supportProvided || null,
-      consequences: consequences || null,
+      focusAreas: focusAreaValues,
+      performanceConcerns: reasonValue,
+      supportProvided: supportValue || null,
+      consequences: consequencesValue || null,
       managerUserId: managerUserId === "none" ? null : managerUserId,
       goals: filledGoals.map((goal) => ({
         title: goal.title,
@@ -224,7 +356,7 @@ function PipDashboard() {
   const weightTotal = filledGoals.reduce((sum, goal) => sum + goal.weight, 0);
   const weightsOk = goalWeightsAddUp(filledGoals.map((goal) => goal.weight));
   const selectedEmployee = (employeesQuery.data ?? []).find((employee) => employee.id === employeeId);
-  const stepValid = [!!employeeId && !!pipEndDate(startDate, durationDays) && reviewFrequencyDays >= 1, !!concerns.trim(), weightsOk && goalsComplete];
+  const stepValid = [!!employeeId && !!pipEndDate(startDate, durationDays) && reviewFrequencyDays >= 1, !!reasonValue, weightsOk && goalsComplete];
   const activeCount = plans.filter((pip) => pip.status === "active" || pip.status === "extended").length;
   const completedCount = plans.filter((pip) => pip.status === "completed").length;
 
@@ -330,22 +462,44 @@ function PipDashboard() {
             </section>}
             {step === 1 && <section className="space-y-3">
               <div className="grid gap-4">
-                <div className="grid gap-2"><Label htmlFor="pip-focus">Focus areas</Label><Input id="pip-focus" placeholder="Communication, documentation, delivery" value={focusText} onChange={(event) => setFocusText(event.target.value)} /></div>
-                <div className="grid gap-2"><Label htmlFor="pip-concerns">Reason</Label><Textarea id="pip-concerns" rows={3} value={concerns} onChange={(event) => setConcerns(event.target.value)} placeholder="Describe the performance areas to improve." /></div>
-                <div className="grid gap-2"><Label htmlFor="pip-support">Support provided</Label><Textarea id="pip-support" rows={2} value={supportProvided} onChange={(event) => setSupportProvided(event.target.value)} placeholder="Weekly 1:1 with manager, review checklist training…" /></div>
-                <div className="grid gap-2"><Label htmlFor="pip-consequences">If goals are not met</Label><Textarea id="pip-consequences" rows={2} value={consequences} onChange={(event) => setConsequences(event.target.value)} placeholder="Review for further action as per company policy." /></div>
+                <div className="space-y-2">
+                  <MultiSelect id="pip-focus" label="Focus areas" placeholder="Select focus areas" options={FOCUS_AREA_OPTIONS} value={focusAreas} onChange={setFocusAreas} limit={FOCUS_AREA_LIMIT} hint={`Select up to ${FOCUS_AREA_LIMIT} focus areas.`} />
+                  {focusAreas.includes(OTHER_OPTION) && <div className="grid gap-2"><Label htmlFor="pip-focus-other">Custom focus area</Label><Input id="pip-focus-other" maxLength={FOCUS_AREA_MAX_LENGTH} value={focusOther} onChange={(event) => setFocusOther(event.target.value)} placeholder="Describe the focus area" /></div>}
+                </div>
+                <div className="space-y-2">
+                  <SearchableSelect id="pip-concerns" label="Reason" placeholder="Select a reason" options={REASON_OPTIONS} value={reason} onChange={setReason} />
+                  {reason === OTHER_OPTION && <div className="grid gap-2"><Label htmlFor="pip-concerns-other">Custom reason</Label><Textarea id="pip-concerns-other" rows={3} value={reasonOther} onChange={(event) => setReasonOther(event.target.value)} placeholder="Describe the reason for this plan" /></div>}
+                </div>
+                <div className="space-y-2">
+                  <MultiSelect id="pip-support" label="Support provided" placeholder="Select support provided" options={SUPPORT_OPTIONS} value={supportProvided} onChange={setSupportProvided} />
+                  {supportProvided.includes(OTHER_OPTION) && <div className="grid gap-2"><Label htmlFor="pip-support-other">Custom support</Label><Input id="pip-support-other" value={supportOther} onChange={(event) => setSupportOther(event.target.value)} placeholder="Describe the support provided" /></div>}
+                </div>
+                <div className="space-y-2">
+                  <SearchableSelect id="pip-consequences" label="If goals are not met" placeholder="Select an outcome" options={CONSEQUENCE_OPTIONS} value={consequences} onChange={setConsequences} />
+                  {consequences === OTHER_OPTION && <div className="grid gap-2"><Label htmlFor="pip-consequences-other">Custom outcome</Label><Textarea id="pip-consequences-other" rows={2} value={consequencesOther} onChange={(event) => setConsequencesOther(event.target.value)} placeholder="Describe the outcome if goals are not met" /></div>}
+                </div>
               </div>
             </section>}
             {step === 2 && <section className="space-y-3">
-              <div className="flex items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Goals and success measures</h3><p className="text-xs text-muted-foreground">At least one complete goal is required before publishing.</p></div><Button type="button" size="sm" variant="outline" onClick={() => setGoals((current) => [...current, blankGoal(Math.max(0, 100 - current.reduce((sum, goal) => sum + goal.weight, 0)))])}><Plus className="mr-1 h-4 w-4" />Add goal</Button></div>
+              <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Goals and success measures</h3><p className="text-xs text-muted-foreground">At least one complete goal is required before publishing.</p></div><div className="flex flex-wrap items-center gap-3"><span className={cn("text-xs font-medium tabular-nums", weightsOk ? "text-success" : "text-destructive")}>Total weight: {weightTotal}%</span><Button type="button" size="sm" variant="outline" onClick={() => setGoals((current) => [...current, blankGoal(Math.max(0, 100 - current.reduce((sum, goal) => sum + goal.weight, 0)))])}><Plus className="mr-1 h-4 w-4" />Add goal</Button></div></div>
               {goals.map((goal, index) => <div key={index} className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-2">
-                <div className="grid gap-2"><Label>Goal {index + 1}</Label><Input aria-label={`Goal ${index + 1} title`} value={goal.title} onChange={(event) => patchGoal(setGoals, index, "title", event.target.value)} placeholder="Improve report quality" /></div>
-                <div className="grid gap-2"><Label>KPI</Label><Input value={goal.kpi} onChange={(event) => patchGoal(setGoals, index, "kpi", event.target.value)} placeholder="Weekly reviews completed" /></div>
-                <div className="grid gap-2"><Label>Target</Label><Input value={goal.target} onChange={(event) => patchGoal(setGoals, index, "target", event.target.value)} placeholder="Complete 4 of 4 each week" /></div>
+                <div className="grid gap-2">
+                  <SearchableSelect id={`goal-${index}-title`} label={`Goal ${index + 1}`} placeholder="Select a goal" options={GOAL_TITLE_OPTIONS} value={goal.titleOption} onChange={(value) => applyGoalTitle(setGoals, index, value)} />
+                  {goal.titleOption === OTHER_OPTION && <Input aria-label={`Goal ${index + 1} custom title`} value={goal.title} onChange={(event) => patchGoal(setGoals, index, "title", event.target.value)} placeholder="Enter a custom goal title" />}
+                </div>
+                <div className="grid gap-2">
+                  {goal.titleOption === OTHER_OPTION
+                    ? <><Label htmlFor={`goal-${index}-kpi`}>KPI</Label><Input id={`goal-${index}-kpi`} value={goal.kpi} onChange={(event) => patchGoal(setGoals, index, "kpi", event.target.value)} placeholder="Enter a custom KPI" /></>
+                    : <>
+                      <SearchableSelect id={`goal-${index}-kpi`} label="KPI" placeholder={goal.titleOption ? "Select a KPI" : "Select a goal first"} options={kpiOptionsFor(goal.titleOption)} value={goal.kpiOption} onChange={(value) => applyGoalKpi(setGoals, index, value)} disabled={!goal.titleOption} />
+                      {goal.kpiOption === OTHER_OPTION && <Input aria-label={`Goal ${index + 1} custom KPI`} value={goal.kpi} onChange={(event) => patchGoal(setGoals, index, "kpi", event.target.value)} placeholder="Enter a custom KPI" />}
+                    </>}
+                </div>
+                <div className="grid gap-2"><Label>Target</Label><Input value={goal.target} onChange={(event) => patchGoal(setGoals, index, "target", event.target.value)} placeholder="Enter a measurable expected result, e.g. Complete at least 90% of assigned tasks on time." /></div>
                 <div className="grid gap-2"><Label>Weight (%)</Label><Input type="number" min={0} max={100} value={goal.weight} onChange={(event) => patchGoal(setGoals, index, "weight", Number(event.target.value))} /></div>
                 <div className="grid gap-2"><Label>Due date</Label><Input type="date" value={goal.dueDate} onChange={(event) => patchGoal(setGoals, index, "dueDate", event.target.value)} /></div>
-                <div className="grid gap-2"><Label>Supporting evidence</Label><Input value={goal.evidence} onChange={(event) => patchGoal(setGoals, index, "evidence", event.target.value)} placeholder="Notes or reference link" /></div>
-                <div className="grid gap-2 sm:col-span-2"><Label>Description</Label><Textarea rows={2} value={goal.description} onChange={(event) => patchGoal(setGoals, index, "description", event.target.value)} /></div>
+                <div className="grid gap-2"><Label>Supporting evidence</Label><Input value={goal.evidence} onChange={(event) => patchGoal(setGoals, index, "evidence", event.target.value)} placeholder="Add a document reference, report link or evidence description." /></div>
+                <div className="grid gap-2 sm:col-span-2"><Label>Description</Label><Textarea rows={2} value={goal.description} onChange={(event) => patchGoal(setGoals, index, "description", event.target.value)} placeholder="Provide additional details about the expected improvement." /></div>
                 {goals.length > 1 && <div className="sm:col-span-2"><Button type="button" variant="ghost" size="sm" onClick={() => setGoals((current) => current.filter((_, goalIndex) => goalIndex !== index))}>Remove goal</Button></div>}
               </div>)}
             </section>}
@@ -370,6 +524,117 @@ function patchGoal<T extends GoalDraft, K extends keyof GoalDraft>(setGoals: Rea
   setGoals((current) => current.map((goal, goalIndex) => goalIndex === index ? { ...goal, [key]: value } : goal));
 }
 
+// Choosing a goal resets a KPI that no longer measures it, so the two can never disagree.
+function applyGoalTitle(setGoals: React.Dispatch<React.SetStateAction<GoalDraft[]>>, index: number, option: string) {
+  setGoals((current) => current.map((goal, goalIndex) => {
+    if (goalIndex !== index || option === goal.titleOption) return goal;
+    if (option === OTHER_OPTION) return { ...goal, titleOption: OTHER_OPTION, title: "", kpiOption: OTHER_OPTION, kpi: "" };
+    const keepKpi = goal.kpiOption !== "" && kpiOptionsFor(option).includes(goal.kpiOption);
+    return { ...goal, titleOption: option, title: option, ...(keepKpi ? {} : { kpiOption: "", kpi: "" }) };
+  }));
+}
+
+function applyGoalKpi(setGoals: React.Dispatch<React.SetStateAction<GoalDraft[]>>, index: number, option: string) {
+  setGoals((current) => current.map((goal, goalIndex) => {
+    if (goalIndex !== index || option === goal.kpiOption) return goal;
+    return { ...goal, kpiOption: option, kpi: option === OTHER_OPTION ? "" : option };
+  }));
+}
+
 function statusLabel(status: PipStatus) {
   return status.charAt(0).toUpperCase() + status.slice(1);
+}
+
+// Searchable multi-select built from the existing Popover + Command primitives.
+function MultiSelect({ id, label, placeholder, options, value, onChange, limit, hint }: {
+  id: string;
+  label: string;
+  placeholder: string;
+  options: readonly string[];
+  value: string[];
+  onChange: (next: string[]) => void;
+  limit?: number;
+  hint?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const atLimit = limit !== undefined && value.length >= limit;
+  return (
+    <div className="grid gap-2">
+      <Label htmlFor={id}>{label}</Label>
+      <Popover open={open} onOpenChange={setOpen} modal>
+        <PopoverTrigger asChild>
+          <Button id={id} type="button" variant="outline" role="combobox" aria-expanded={open} className="w-full justify-between font-normal">
+            <span className={cn("truncate", !value.length && "text-muted-foreground")}>{value.length ? `${value.length} selected` : placeholder}</span>
+            <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
+          <Command>
+            <CommandInput placeholder="Search…" />
+            <CommandList>
+              <CommandEmpty>No match found.</CommandEmpty>
+              <CommandGroup>
+                {options.map((option) => {
+                  const selected = value.includes(option);
+                  return (
+                    <CommandItem key={option} value={option} disabled={!selected && atLimit} onSelect={() => onChange(selected ? value.filter((item) => item !== option) : [...value, option])}>
+                      <Check className={cn("mr-2 h-4 w-4 text-primary", selected ? "opacity-100" : "opacity-0")} />
+                      <span className="truncate">{option}</span>
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
+      {value.length > 0 && <div className="flex flex-wrap gap-1">
+        {value.map((item) => <Badge key={item} variant="secondary" className="gap-1 bg-primary/10 text-primary">
+          <span className="max-w-64 truncate">{item}</span>
+          <button type="button" aria-label={`Remove ${item}`} className="rounded-sm transition-colors hover:text-destructive" onClick={() => onChange(value.filter((entry) => entry !== item))}><X className="h-3 w-3" /></button>
+        </Badge>)}
+      </div>}
+      {(hint || atLimit) && <p className="text-xs text-muted-foreground">{atLimit && limit !== undefined ? `Maximum ${limit} selected.` : hint}</p>}
+    </div>
+  );
+}
+
+// Searchable single-select built from the same primitives.
+function SearchableSelect({ id, label, placeholder, options, value, onChange, disabled = false }: {
+  id: string;
+  label: string;
+  placeholder: string;
+  options: readonly string[];
+  value: string;
+  onChange: (next: string) => void;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="grid gap-2">
+      <Label htmlFor={id}>{label}</Label>
+      <Popover open={open} onOpenChange={setOpen} modal>
+        <PopoverTrigger asChild>
+          <Button id={id} type="button" variant="outline" role="combobox" aria-expanded={open} disabled={disabled} className="w-full justify-between font-normal">
+            <span className={cn("truncate text-left", !value && "text-muted-foreground")}>{value || placeholder}</span>
+            <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
+          <Command>
+            <CommandInput placeholder="Search…" />
+            <CommandList>
+              <CommandEmpty>No match found.</CommandEmpty>
+              <CommandGroup>
+                {options.map((option) => <CommandItem key={option} value={option} onSelect={() => { onChange(option); setOpen(false); }}>
+                  <Check className={cn("mr-2 h-4 w-4 text-primary", value === option ? "opacity-100" : "opacity-0")} />
+                  <span className="truncate">{option}</span>
+                </CommandItem>)}
+              </CommandGroup>
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
 }
