@@ -60,6 +60,10 @@ function PipDetail() {
       return data;
     },
   });
+  // HR Admins and the reporting manager read the response as a read-only summary.
+  // Polling keeps that summary current when the employee submits or edits it.
+  // The employee's own editor is deliberately not polled, so in-progress typing is never replaced.
+  const watchesResponseLive = isAdmin || (!!userId && planQuery.data?.manager_user_id === userId);
   const goalsQuery = useQuery({
     queryKey: ["pip-goals", id], enabled: !!planQuery.data,
     queryFn: async () => {
@@ -78,6 +82,7 @@ function PipDetail() {
   });
   const responseQuery = useQuery({
     queryKey: ["pip-response", id], enabled: !!planQuery.data,
+    refetchInterval: watchesResponseLive ? 20_000 : false,
     queryFn: async () => {
       const { data, error } = await supabase.from("pip_employee_responses").select("*").eq("pip_id", id).maybeSingle();
       if (error) throw error;
@@ -293,6 +298,7 @@ function PipDetail() {
           {pip.extension_reason && <div><p className="text-xs text-muted-foreground">Extension reason</p><p className="mt-1 whitespace-pre-wrap text-sm">{pip.extension_reason}</p></div>}
           {pip.close_reason && <div><p className="text-xs text-muted-foreground">Outcome note</p><p className="mt-1 text-sm">{pip.close_reason}</p></div>}
           {!isEmployeeView && <AttendanceEvidence pipId={id} />}
+          {!isEmployeeView && <EmployeeResponseSummary acknowledgedAt={response?.acknowledged_at ?? null} response={response?.response ?? null} submittedAt={response?.updated_at ?? null} loading={responseQuery.isLoading} />}
         {isEmployeeView && <EmployeeResponseForm responseText={employeeText} setResponseText={setEmployeeText} acknowledged={employeeAcknowledge} setAcknowledged={setEmployeeAcknowledge} savedAt={response?.acknowledged_at ?? null} savedResponse={response?.response ?? null} saving={saveEmployeeResponse.isPending} onSave={() => saveEmployeeResponse.mutate()} readOnly={isPipClosed} />}
         </TabsContent>
         <TabsContent value="goals" className="pt-4">
@@ -383,4 +389,38 @@ function EmployeeResponseForm({ responseText, setResponseText, acknowledged, set
     );
   }
   return <section className="space-y-4 border-t border-border pt-6"><div><h2 className="flex items-center gap-2 text-lg font-semibold"><MessageSquareText className="h-4 w-4 text-primary" />Your acknowledgement and response</h2><p className="text-sm text-muted-foreground">Your response is visible to the assigned HR Admin and Super Admin.</p></div><div className="flex items-start gap-3"><Checkbox id="pip-acknowledge" checked={acknowledged} disabled={!!savedAt} onCheckedChange={(checked) => setAcknowledged(checked === true)} /><Label htmlFor="pip-acknowledge" className="leading-5">I acknowledge that I have reviewed this performance plan.</Label></div><Textarea aria-label="Your PIP response" rows={4} value={responseText} onChange={(event) => setResponseText(event.target.value)} placeholder="Add a response or share context for your HR review." /><div className="flex flex-wrap items-center justify-between gap-3"><span className="text-xs text-muted-foreground">{savedAt ? `Acknowledged ${formatPipDate(savedAt)}` : "You can update your response at any time."}</span><Button onClick={onSave} disabled={saving}><CheckCircle2 className="mr-2 h-4 w-4" />Save response</Button></div></section>;
+}
+
+// Read-only view of the employee's acknowledgement and response for the Overview tab.
+// HR Admins, the assigned HR Admin and the reporting manager read it here; internal HR notes are never included.
+function EmployeeResponseSummary({ acknowledgedAt, response, submittedAt, loading }: { acknowledgedAt: string | null; response: string | null; submittedAt: string | null; loading: boolean }) {
+  const hasResponse = Boolean(response?.trim());
+  return (
+    <section className="space-y-4 border-t border-border pt-6">
+      <div>
+        <h2 className="flex items-center gap-2 text-lg font-semibold"><MessageSquareText className="h-4 w-4 text-primary" />Employee acknowledgement &amp; response</h2>
+        <p className="text-sm text-muted-foreground">The employee's own statement, visible to the assigned HR Admin, Super Admin and reporting manager.</p>
+      </div>
+      <div className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
+        <div className="min-w-0">
+          <p className="text-xs text-muted-foreground">Acknowledgement status</p>
+          {loading
+            ? <p className="mt-1 text-sm text-muted-foreground">Loading…</p>
+            : acknowledgedAt
+              ? <p className="mt-1 flex items-center gap-1 text-sm font-medium"><CheckCircle2 className="h-4 w-4 text-success" />Acknowledged</p>
+              : <p className="mt-1 text-sm font-medium text-muted-foreground">Not acknowledged</p>}
+        </div>
+        <Info label="Acknowledgement date" value={acknowledgedAt ? formatPipDate(acknowledgedAt) : "—"} />
+      </div>
+      <div>
+        <p className="text-xs text-muted-foreground">Employee response</p>
+        {loading
+          ? <p className="mt-1 text-sm text-muted-foreground">Loading…</p>
+          : hasResponse
+            ? <p className="mt-1 whitespace-pre-wrap text-sm">{response}</p>
+            : <p className="mt-1 text-sm text-muted-foreground">No response submitted yet.</p>}
+      </div>
+      {!loading && hasResponse && <Info label="Response submitted" value={formatPipDate(submittedAt)} />}
+    </section>
+  );
 }
