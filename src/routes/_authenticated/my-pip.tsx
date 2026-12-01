@@ -154,7 +154,7 @@ function CurrentPlan({ pip }: { pip: Tables<"pip_records"> }) {
           : <div className="divide-y divide-border">{goals.map((goal) => <div key={goal.id} className="space-y-2 py-3">
             <div className="grid gap-2 sm:grid-cols-[1fr_auto_auto_8rem] sm:items-center sm:gap-4">
               <div className="min-w-0"><p className="text-sm font-medium">{goal.title}</p><p className="text-xs text-muted-foreground">{goal.kpi} · Target {goal.target} · Weight {goal.weight}%{goal.due_date ? ` · Due ${formatPipDate(goal.due_date)}` : ""}</p></div>
-              <GoalStatusBadge status={goal.status} />
+              <GoalStatusBadge progress={goal.progress_percent} />
               <span className="text-xs text-muted-foreground">Rating {goal.rating ?? "–"}/5</span>
               <PipProgress value={goal.progress_percent} compact />
             </div>
