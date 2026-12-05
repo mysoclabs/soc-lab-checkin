@@ -19,9 +19,16 @@ import {
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList,
+} from "@/components/ui/command";
+import { cn } from "@/lib/utils";
+import { downloadInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
 import { toast } from "sonner";
 import {
-  Wallet, Plus, TrendingUp, TrendingDown, DollarSign, FileText, Receipt, Users as UsersIcon, Download,
+  Wallet, Plus, TrendingUp, TrendingDown, DollarSign, FileText, Receipt, Users as UsersIcon, Download, Pencil,
+  Check, ChevronsUpDown, Loader2, FileDown,
 } from "lucide-react";
 import { format } from "date-fns";
 
@@ -44,6 +51,7 @@ const EXPENSE_CATEGORIES = [
   { value: "internet", label: "Internet" },
   { value: "software", label: "Software Licenses" },
   { value: "misc", label: "Miscellaneous" },
+  { value: "gst", label: "GST" },
 ];
 const REVENUE_SOURCES = [
   { value: "client", label: "Client Payment" },
@@ -170,23 +178,89 @@ function DashboardTab() {
 }
 
 // ============ PAYROLL ============
+type EmployeeOption = {
+  id: string;
+  name: string;
+  email: string;
+};
+
+type PayrollRecord = {
+  id: string;
+  employee_id: string | null;
+  employee_name: string;
+  employee_type: string;
+  amount: number;
+  period_month: number;
+  period_year: number;
+  status: string;
+  paid_at: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type PayrollEditForm = {
+  id: string;
+  employee_name: string;
+  employee_type: string;
+  amount: string;
+  period_month: number;
+  period_year: number;
+  status: string;
+  notes: string;
+  paid_at: string | null;
+};
+
+const PAYROLL_STATUSES = [
+  { value: "pending", label: "Pending" },
+  { value: "paid", label: "Paid" },
+];
+
 function PayrollTab() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const now = new Date();
   const [form, setForm] = useState({
-    employee_name: "", employee_type: "employee", amount: "",
+    employee_id: "", employee_name: "", employee_type: "employee", amount: "",
     period_month: now.getMonth() + 1, period_year: now.getFullYear(), notes: "",
   });
+  const [editOpen, setEditOpen] = useState(false);
+  const [editForm, setEditForm] = useState<PayrollEditForm | null>(null);
+  const [employeeOpen, setEmployeeOpen] = useState(false);
 
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ["fin-payroll"],
-    queryFn: async () => (await db.from("payroll").select("*").order("created_at", { ascending: false })).data ?? [],
+    queryFn: async () =>
+      ((await db.from("payroll").select("*").order("created_at", { ascending: false })).data ?? []) as PayrollRecord[],
+  });
+
+  const {
+    data: employees = [],
+    isLoading: employeesLoading,
+    isError: employeesError,
+    refetch: refetchEmployees,
+  } = useQuery({
+    queryKey: ["fin-employees"],
+    enabled: open,
+    queryFn: async () => {
+      const { data, error } = await db.from("students").select("id, name, email").order("name");
+      if (error) throw error;
+      // students.id is unique; keep a guard so an employee can never appear twice.
+      const seen = new Set<string>();
+      return ((data ?? []) as EmployeeOption[]).filter((e) => {
+        if (!e.id || seen.has(e.id)) return false;
+        seen.add(e.id);
+        return true;
+      });
+    },
   });
 
   const addM = useMutation({
     mutationFn: async () => {
+      if (!form.employee_id) throw new Error("Select an employee before saving");
+      if (!form.employee_name.trim()) throw new Error("Select a valid employee before saving");
       const { error } = await db.from("payroll").insert({
+        employee_id: form.employee_id,
         employee_name: form.employee_name,
         employee_type: form.employee_type,
         amount: Number(form.amount),
@@ -199,7 +273,8 @@ function PayrollTab() {
     onSuccess: () => {
       toast.success("Salary record added");
       setOpen(false);
-      setForm({ ...form, employee_name: "", amount: "", notes: "" });
+      setEmployeeOpen(false);
+      setForm((f) => ({ ...f, employee_id: "", employee_name: "", amount: "", notes: "" }));
       qc.invalidateQueries({ queryKey: ["fin-payroll"] });
     },
     onError: (e: Error) => toast.error(e.message),
@@ -216,17 +291,144 @@ function PayrollTab() {
     },
   });
 
+  const openEdit = (p: PayrollRecord) => {
+    setEditForm({
+      id: p.id,
+      employee_name: p.employee_name ?? "",
+      employee_type: p.employee_type ?? "employee",
+      amount: p.amount != null ? String(p.amount) : "",
+      period_month: Number(p.period_month),
+      period_year: Number(p.period_year),
+      status: p.status ?? "pending",
+      notes: p.notes ?? "",
+      paid_at: p.paid_at ?? null,
+    });
+    setEditOpen(true);
+  };
+
+  const updateM = useMutation({
+    mutationFn: async (data: PayrollEditForm) => {
+      const employeeName = data.employee_name.trim();
+      const amount = Number(data.amount);
+      if (!employeeName) throw new Error("Employee name is required");
+      if (!Number.isFinite(amount) || amount <= 0) throw new Error("Enter a salary amount greater than 0");
+      if (!Number.isInteger(data.period_month) || data.period_month < 1 || data.period_month > 12)
+        throw new Error("Month must be between 1 and 12");
+      if (!Number.isInteger(data.period_year) || data.period_year < 2000 || data.period_year > 2100)
+        throw new Error("Enter a valid year");
+      if (data.status !== "paid" && data.status !== "pending") throw new Error("Choose a valid payment status");
+
+      // Update the existing row by its id - never insert a new one.
+      const { data: updated, error } = await db
+        .from("payroll")
+        .update({
+          employee_name: employeeName,
+          employee_type: data.employee_type,
+          amount,
+          period_month: data.period_month,
+          period_year: data.period_year,
+          status: data.status,
+          paid_at: data.status === "paid" ? data.paid_at ?? new Date().toISOString() : null,
+          notes: data.notes.trim() || null,
+        })
+        .eq("id", data.id)
+        .select("id");
+      if (error) throw error;
+      // RLS silently matches zero rows when the user is not allowed to edit.
+      if (!updated || updated.length === 0)
+        throw new Error("Could not update this payroll record. It may have been deleted or you may not have permission.");
+    },
+    onSuccess: () => {
+      toast.success("Payroll record updated");
+      setEditOpen(false);
+      setEditForm(null);
+      qc.invalidateQueries({ queryKey: ["fin-payroll"] });
+    },
+    onError: (e: Error) => toast.error(e.message || "Failed to update payroll record"),
+  });
+
+  const closeEdit = (next: boolean) => {
+    if (!next && updateM.isPending) return;
+    setEditOpen(next);
+    if (!next) setEditForm(null);
+  };
+
+  const selectedEmployee = employees.find((e) => e.id === form.employee_id);
+
+  const onAddDialogChange = (next: boolean) => {
+    setOpen(next);
+    if (!next) setEmployeeOpen(false);
+  };
+
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between">
         <CardTitle className="text-base">Payroll Records</CardTitle>
-        <Dialog open={open} onOpenChange={setOpen}>
+        <Dialog open={open} onOpenChange={onAddDialogChange}>
           <DialogTrigger asChild><Button size="sm"><Plus className="mr-1 h-4 w-4" /> Add Salary</Button></DialogTrigger>
           <DialogContent>
             <DialogHeader><DialogTitle>Add Salary / Stipend</DialogTitle></DialogHeader>
             <div className="space-y-3">
-              <div className="space-y-1"><Label>Employee Name</Label>
-                <Input value={form.employee_name} onChange={(e) => setForm({ ...form, employee_name: e.target.value })} /></div>
+              <div className="space-y-1">
+                <Label htmlFor="add-employee">Employee Name</Label>
+                <Popover open={employeeOpen} onOpenChange={setEmployeeOpen} modal>
+                  <PopoverTrigger asChild>
+                    <Button id="add-employee" type="button" variant="outline" role="combobox"
+                      aria-expanded={employeeOpen} className="w-full justify-between font-normal">
+                      <span className="min-w-0 text-left">
+                        {form.employee_id && selectedEmployee ? (
+                          <>
+                            <span className="block truncate">{selectedEmployee.name}</span>
+                            <span className="block truncate text-xs text-muted-foreground">{selectedEmployee.email}</span>
+                          </>
+                        ) : (
+                          <span className="text-muted-foreground">Select employee…</span>
+                        )}
+                      </span>
+                      <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
+                    <Command>
+                      <CommandInput placeholder="Search by name or email…" />
+                      <CommandList>
+                        {employeesLoading ? (
+                          <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
+                            <Loader2 className="h-4 w-4 animate-spin" /> Loading employees…
+                          </div>
+                        ) : employeesError ? (
+                          <div className="space-y-2 px-3 py-4 text-center text-sm">
+                            <p className="text-destructive">Could not load employees.</p>
+                            <Button type="button" size="sm" variant="outline" onClick={() => refetchEmployees()}>Retry</Button>
+                          </div>
+                        ) : (
+                          <>
+                            <CommandEmpty>No employees found.</CommandEmpty>
+                            <CommandGroup>
+                              {employees.map((e) => (
+                                <CommandItem
+                                  key={e.id}
+                                  value={`${e.name} ${e.email} ${e.id}`}
+                                  onSelect={() => {
+                                    setForm((f) => ({ ...f, employee_id: e.id, employee_name: e.name }));
+                                    setEmployeeOpen(false);
+                                  }}
+                                >
+                                  <Check className={cn("mr-2 h-4 w-4 text-primary", form.employee_id === e.id ? "opacity-100" : "opacity-0")} />
+                                  <span className="min-w-0">
+                                    <span className="block truncate">{e.name}</span>
+                                    <span className="block truncate text-xs text-muted-foreground">{e.email}</span>
+                                  </span>
+                                </CommandItem>
+                              ))}
+                            </CommandGroup>
+                          </>
+                        )}
+                      </CommandList>
+                    </Command>
+                  </PopoverContent>
+                </Popover>
+              </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1"><Label>Type</Label>
                   <Select value={form.employee_type} onValueChange={(v) => setForm({ ...form, employee_type: v })}>
@@ -248,7 +450,7 @@ function PayrollTab() {
               <div className="space-y-1"><Label>Notes</Label>
                 <Textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
             </div>
-            <DialogFooter><Button onClick={() => addM.mutate()} disabled={addM.isPending}>Save</Button></DialogFooter>
+            <DialogFooter><Button onClick={() => addM.mutate()} disabled={addM.isPending || !form.employee_id}>Save</Button></DialogFooter>
           </DialogContent>
         </Dialog>
       </CardHeader>
@@ -256,12 +458,13 @@ function PayrollTab() {
         <Table>
           <TableHeader><TableRow>
             <TableHead>Name</TableHead><TableHead>Type</TableHead><TableHead>Period</TableHead>
-            <TableHead className="text-right">Amount</TableHead><TableHead>Status</TableHead><TableHead></TableHead>
+            <TableHead className="text-right">Amount</TableHead><TableHead>Status</TableHead>
+            <TableHead>Edit</TableHead><TableHead></TableHead>
           </TableRow></TableHeader>
           <TableBody>
-            {isLoading ? <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground">Loading…</TableCell></TableRow>
-              : rows.length === 0 ? <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground">No records.</TableCell></TableRow>
-              : rows.map((p: any) => (
+            {isLoading ? <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground">Loading…</TableCell></TableRow>
+              : rows.length === 0 ? <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground">No records.</TableCell></TableRow>
+              : rows.map((p: PayrollRecord) => (
                 <TableRow key={p.id}>
                   <TableCell className="font-medium">{p.employee_name}</TableCell>
                   <TableCell className="capitalize">{p.employee_type}</TableCell>
@@ -273,6 +476,11 @@ function PayrollTab() {
                     </Badge>
                   </TableCell>
                   <TableCell>
+                    <Button size="sm" variant="outline" onClick={() => openEdit(p)}>
+                      <Pencil className="mr-1 h-4 w-4" /> Edit
+                    </Button>
+                  </TableCell>
+                  <TableCell>
                     {p.status === "pending" && <Button size="sm" variant="outline" onClick={() => markPaid.mutate(p.id)}>Mark Paid</Button>}
                   </TableCell>
                 </TableRow>
@@ -280,6 +488,54 @@ function PayrollTab() {
           </TableBody>
         </Table>
       </CardContent>
+
+      <Dialog open={editOpen} onOpenChange={closeEdit}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Edit Payroll Record</DialogTitle></DialogHeader>
+          {editForm && (
+            <div className="space-y-3">
+              <div className="space-y-1"><Label htmlFor="edit-employee-name">Employee Name</Label>
+                <Input id="edit-employee-name" value={editForm.employee_name}
+                  onChange={(e) => setEditForm({ ...editForm, employee_name: e.target.value })} /></div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1"><Label>Type</Label>
+                  <Select value={editForm.employee_type} onValueChange={(v) => setEditForm({ ...editForm, employee_type: v })}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="employee">Employee Salary</SelectItem>
+                      <SelectItem value="intern">Intern Stipend</SelectItem>
+                    </SelectContent>
+                  </Select></div>
+                <div className="space-y-1"><Label htmlFor="edit-amount">Amount</Label>
+                  <Input id="edit-amount" type="number" min={0} step="0.01" value={editForm.amount}
+                    onChange={(e) => setEditForm({ ...editForm, amount: e.target.value })} /></div>
+                <div className="space-y-1"><Label htmlFor="edit-month">Month</Label>
+                  <Input id="edit-month" type="number" min={1} max={12} value={editForm.period_month}
+                    onChange={(e) => setEditForm({ ...editForm, period_month: Number(e.target.value) })} /></div>
+                <div className="space-y-1"><Label htmlFor="edit-year">Year</Label>
+                  <Input id="edit-year" type="number" min={2000} max={2100} value={editForm.period_year}
+                    onChange={(e) => setEditForm({ ...editForm, period_year: Number(e.target.value) })} /></div>
+                <div className="space-y-1"><Label>Payment Status</Label>
+                  <Select value={editForm.status} onValueChange={(v) => setEditForm({ ...editForm, status: v })}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {PAYROLL_STATUSES.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select></div>
+              </div>
+              <div className="space-y-1"><Label htmlFor="edit-notes">Notes</Label>
+                <Textarea id="edit-notes" value={editForm.notes}
+                  onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} /></div>
+            </div>
+          )}
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => closeEdit(false)} disabled={updateM.isPending}>Cancel</Button>
+            <Button onClick={() => editForm && updateM.mutate(editForm)} disabled={updateM.isPending || !editForm}>
+              {updateM.isPending ? "Saving…" : "Save Changes"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }
@@ -492,20 +748,39 @@ function InvoicesTab() {
 
   const addM = useMutation({
     mutationFn: async () => {
-      const { error } = await db.from("invoices").insert({
-        invoice_number: form.invoice_number, client_name: form.client_name,
-        amount: Number(form.amount), issue_date: form.issue_date, due_date: form.due_date,
-        notes: form.notes || null,
-      });
+      const amount = Number(String(form.amount).replace(/,/g, ""));
+      if (!form.invoice_number.trim()) throw new Error("Enter an invoice number.");
+      if (!Number.isFinite(amount) || amount < 0) throw new Error("Enter a valid invoice amount (0 or more).");
+      if (!form.issue_date || !form.due_date) throw new Error("Select both the issue date and due date.");
+      const { data, error } = await db
+        .from("invoices")
+        .insert({
+          invoice_number: form.invoice_number.trim(), client_name: form.client_name.trim(),
+          amount, issue_date: form.issue_date, due_date: form.due_date,
+          notes: form.notes || null,
+        })
+        .select()
+        .single();
       if (error) throw error;
+      return data;
     },
-    onSuccess: () => {
+    onSuccess: (created: InvoicePdfData) => {
       toast.success("Invoice created");
       setOpen(false);
       setForm({ ...form, invoice_number: `INV-${Date.now()}`, client_name: "", amount: "", notes: "" });
       qc.invalidateQueries({ queryKey: ["fin-invoices"] });
+      if (created) {
+        void downloadInvoicePdf(created).catch((e: Error) =>
+          toast.error(`Invoice saved, but the PDF could not be generated: ${e.message}`),
+        );
+      }
     },
     onError: (e: Error) => toast.error(e.message),
+  });
+
+  const downloadM = useMutation({
+    mutationFn: (inv: InvoicePdfData) => downloadInvoicePdf(inv),
+    onError: (e: Error) => toast.error(e.message || "Could not generate the invoice PDF"),
   });
 
   const toggle = useMutation({
@@ -551,9 +826,10 @@ function InvoicesTab() {
           <TableHeader><TableRow>
             <TableHead>Invoice #</TableHead><TableHead>Client</TableHead><TableHead>Issued</TableHead>
             <TableHead>Due</TableHead><TableHead className="text-right">Amount</TableHead><TableHead>Status</TableHead>
+            <TableHead className="text-right">PDF</TableHead>
           </TableRow></TableHeader>
           <TableBody>
-            {rows.length === 0 ? <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground">No invoices.</TableCell></TableRow>
+            {rows.length === 0 ? <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground">No invoices.</TableCell></TableRow>
               : rows.map((i: any) => (
                 <TableRow key={i.id}>
                   <TableCell className="font-mono text-sm">{i.invoice_number}</TableCell>
@@ -567,6 +843,12 @@ function InvoicesTab() {
                       onClick={() => toggle.mutate(i)}>
                       {i.status}
                     </Badge>
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <Button size="sm" variant="outline" title="Download Invoice PDF"
+                      onClick={() => downloadM.mutate(i)} disabled={downloadM.isPending}>
+                      <FileDown className="mr-1 h-4 w-4" /> PDF
+                    </Button>
                   </TableCell>
                 </TableRow>
               ))}
