@@ -29,6 +29,7 @@ import { Route as AuthenticatedReportsRouteImport } from './routes/_authenticate
 import { Route as AuthenticatedScannerRouteImport } from './routes/_authenticated/scanner'
 import { Route as AuthenticatedShiftsRouteImport } from './routes/_authenticated/shifts'
 import { Route as AuthenticatedUsersRouteImport } from './routes/_authenticated/users'
+import { Route as AuthenticatedWorkUpdatesRouteImport } from './routes/_authenticated/work-updates'
 import { Route as AuthenticatedAssessmentsIndexRouteImport } from './routes/_authenticated/assessments.index'
 import { Route as AuthenticatedMyAssessmentsIndexRouteImport } from './routes/_authenticated/my-assessments.index'
 import { Route as AuthenticatedPipIndexRouteImport } from './routes/_authenticated/pip.index'
@@ -144,6 +145,12 @@ const AuthenticatedUsersRoute = AuthenticatedUsersRouteImport.update({
   path: '/users',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedWorkUpdatesRoute =
+  AuthenticatedWorkUpdatesRouteImport.update({
+    id: '/work-updates',
+    path: '/work-updates',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedAssessmentsIndexRoute =
   AuthenticatedAssessmentsIndexRouteImport.update({
     id: '/assessments/',
@@ -244,6 +251,7 @@ export interface FileRoutesByFullPath {
   '/scanner': typeof AuthenticatedScannerRoute
   '/shifts': typeof AuthenticatedShiftsRoute
   '/users': typeof AuthenticatedUsersRoute
+  '/work-updates': typeof AuthenticatedWorkUpdatesRoute
   '/pip/$id': typeof AuthenticatedPipIdRoute
   '/students/$id': typeof AuthenticatedStudentsIdRoute
   '/students/bulk-qr': typeof AuthenticatedStudentsBulkQrRoute
@@ -278,6 +286,7 @@ export interface FileRoutesByTo {
   '/scanner': typeof AuthenticatedScannerRoute
   '/shifts': typeof AuthenticatedShiftsRoute
   '/users': typeof AuthenticatedUsersRoute
+  '/work-updates': typeof AuthenticatedWorkUpdatesRoute
   '/': typeof AuthenticatedIndexRoute
   '/pip/$id': typeof AuthenticatedPipIdRoute
   '/students/$id': typeof AuthenticatedStudentsIdRoute
@@ -315,6 +324,7 @@ export interface FileRoutesById {
   '/_authenticated/scanner': typeof AuthenticatedScannerRoute
   '/_authenticated/shifts': typeof AuthenticatedShiftsRoute
   '/_authenticated/users': typeof AuthenticatedUsersRoute
+  '/_authenticated/work-updates': typeof AuthenticatedWorkUpdatesRoute
   '/_authenticated/': typeof AuthenticatedIndexRoute
   '/_authenticated/pip/$id': typeof AuthenticatedPipIdRoute
   '/_authenticated/students/$id': typeof AuthenticatedStudentsIdRoute
@@ -353,6 +363,7 @@ export interface FileRouteTypes {
     | '/scanner'
     | '/shifts'
     | '/users'
+    | '/work-updates'
     | '/pip/$id'
     | '/students/$id'
     | '/students/bulk-qr'
@@ -387,6 +398,7 @@ export interface FileRouteTypes {
     | '/scanner'
     | '/shifts'
     | '/users'
+    | '/work-updates'
     | '/'
     | '/pip/$id'
     | '/students/$id'
@@ -423,6 +435,7 @@ export interface FileRouteTypes {
     | '/_authenticated/scanner'
     | '/_authenticated/shifts'
     | '/_authenticated/users'
+    | '/_authenticated/work-updates'
     | '/_authenticated/'
     | '/_authenticated/pip/$id'
     | '/_authenticated/students/$id'
@@ -591,6 +604,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUsersRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/work-updates': {
+      id: '/_authenticated/work-updates'
+      path: '/work-updates'
+      fullPath: '/work-updates'
+      preLoaderRoute: typeof AuthenticatedWorkUpdatesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/assessments/': {
       id: '/_authenticated/assessments/'
       path: '/assessments'
@@ -708,6 +728,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedScannerRoute: typeof AuthenticatedScannerRoute
   AuthenticatedShiftsRoute: typeof AuthenticatedShiftsRoute
   AuthenticatedUsersRoute: typeof AuthenticatedUsersRoute
+  AuthenticatedWorkUpdatesRoute: typeof AuthenticatedWorkUpdatesRoute
   AuthenticatedIndexRoute: typeof AuthenticatedIndexRoute
   AuthenticatedPipIdRoute: typeof AuthenticatedPipIdRoute
   AuthenticatedStudentsIdRoute: typeof AuthenticatedStudentsIdRoute
@@ -739,6 +760,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedScannerRoute: AuthenticatedScannerRoute,
   AuthenticatedShiftsRoute: AuthenticatedShiftsRoute,
   AuthenticatedUsersRoute: AuthenticatedUsersRoute,
+  AuthenticatedWorkUpdatesRoute: AuthenticatedWorkUpdatesRoute,
   AuthenticatedIndexRoute: AuthenticatedIndexRoute,
   AuthenticatedPipIdRoute: AuthenticatedPipIdRoute,
   AuthenticatedStudentsIdRoute: AuthenticatedStudentsIdRoute,

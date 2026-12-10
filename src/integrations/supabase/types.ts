@@ -1263,6 +1263,59 @@ export type Database = {
         }
         Relationships: []
       }
+      work_updates: {
+        Row: {
+          branch_name: string | null
+          branch_pushed: boolean
+          created_at: string
+          employee_code: string | null
+          employee_email: string
+          employee_id: string | null
+          employee_name: string
+          employee_user_id: string
+          id: string
+          website: string
+          work_date: string
+          work_description: string
+        }
+        Insert: {
+          branch_name?: string | null
+          branch_pushed?: boolean
+          created_at?: string
+          employee_code?: string | null
+          employee_email: string
+          employee_id?: string | null
+          employee_name: string
+          employee_user_id: string
+          id?: string
+          website: string
+          work_date?: string
+          work_description: string
+        }
+        Update: {
+          branch_name?: string | null
+          branch_pushed?: boolean
+          created_at?: string
+          employee_code?: string | null
+          employee_email?: string
+          employee_id?: string | null
+          employee_name?: string
+          employee_user_id?: string
+          id?: string
+          website?: string
+          work_date?: string
+          work_description?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "work_updates_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "students"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
