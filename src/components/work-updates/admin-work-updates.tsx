@@ -37,7 +37,6 @@ export function AdminWorkUpdates() {
   const [search, setSearch] = useState("");
   const [filterWebsite, setFilterWebsite] = useState("all");
   const [filterDate, setFilterDate] = useState("");
-  const [filterBranch, setFilterBranch] = useState("all");
   const [detailRow, setDetailRow] = useState<WorkUpdateRow | null>(null);
 
   // RLS returns every submission to Super Admin and HR Admin; newest submissions first.
@@ -58,7 +57,6 @@ export function AdminWorkUpdates() {
     return (updates ?? []).filter((row) => {
       if (filterWebsite !== "all" && row.website !== filterWebsite) return false;
       if (filterDate && row.work_date !== filterDate) return false;
-      if (filterBranch !== "all" && row.branch_pushed !== (filterBranch === "yes")) return false;
       if (!query) return true;
       return (
         row.employee_name.toLowerCase().includes(query) ||
@@ -66,23 +64,20 @@ export function AdminWorkUpdates() {
         row.employee_email.toLowerCase().includes(query)
       );
     });
-  }, [updates, search, filterWebsite, filterDate, filterBranch]);
+  }, [updates, search, filterWebsite, filterDate]);
 
   const counts = {
     total: updates?.length ?? 0,
     employees: new Set((updates ?? []).map((row) => row.employee_user_id)).size,
-    branchPushed: (updates ?? []).filter((row) => row.branch_pushed).length,
     today: (updates ?? []).filter((row) => row.work_date === today).length,
   };
 
-  const hasFilters =
-    !!search.trim() || filterWebsite !== "all" || !!filterDate || filterBranch !== "all";
+  const hasFilters = !!search.trim() || filterWebsite !== "all" || !!filterDate;
 
   const clearFilters = () => {
     setSearch("");
     setFilterWebsite("all");
     setFilterDate("");
-    setFilterBranch("all");
   };
 
   return (
@@ -96,7 +91,7 @@ export function AdminWorkUpdates() {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Card>
           <CardContent className="p-6">
             <p className="text-sm text-muted-foreground">Total Updates</p>
@@ -107,14 +102,6 @@ export function AdminWorkUpdates() {
           <CardContent className="p-6">
             <p className="text-sm text-muted-foreground">Employees Reporting</p>
             <p className="mt-2 text-3xl font-semibold tabular-nums">{counts.employees}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-6">
-            <p className="text-sm text-muted-foreground">Branch Pushed</p>
-            <p className="mt-2 text-3xl font-semibold text-success tabular-nums">
-              {counts.branchPushed}
-            </p>
           </CardContent>
         </Card>
         <Card>
@@ -157,16 +144,6 @@ export function AdminWorkUpdates() {
             className="w-auto"
             aria-label="Filter by work date"
           />
-          <Select value={filterBranch} onValueChange={setFilterBranch}>
-            <SelectTrigger className="w-40" aria-label="Filter by branch pushed">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Any branch</SelectItem>
-              <SelectItem value="yes">Branch pushed: Yes</SelectItem>
-              <SelectItem value="no">Branch pushed: No</SelectItem>
-            </SelectContent>
-          </Select>
           {hasFilters && (
             <Button type="button" variant="ghost" onClick={clearFilters}>
               <Filter className="mr-2 h-4 w-4" /> Clear
