@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   WORK_DESCRIPTION_MAX,
+  WORK_UPDATE_WEBSITES,
   firstWorkUpdateError,
   formatWorkDate,
   isFutureWorkDate,
   validateWorkUpdate,
   workUpdateToday,
+  workUpdateWebsiteLabel,
   type WorkUpdateDraft,
 } from "./work-updates";
 
@@ -42,10 +44,16 @@ describe("work update validation", () => {
   });
 
   it("accepts each of the three websites and rejects anything else", () => {
-    for (const website of ["BlueTeamers", "MySocLabs", "InfosecDiaries"]) {
+    for (const website of ["BlueTeamers", "MySocLabs", "InfosecDairies"]) {
       expect(validateWorkUpdate({ ...validDraft, website }, today)).toEqual({});
     }
     expect(validateWorkUpdate({ ...validDraft, website: "SomethingElse" }, today)).toEqual({
+      website: "Select the website you worked on.",
+    });
+  });
+
+  it("rejects the old spelling so new submissions use the corrected name", () => {
+    expect(validateWorkUpdate({ ...validDraft, website: "InfosecDiaries" }, today)).toEqual({
       website: "Select the website you worked on.",
     });
   });
@@ -103,5 +111,14 @@ describe("work update display helpers", () => {
     // 2026-12-10T19:30:00Z is already 11 Dec in Asia/Kolkata.
     expect(workUpdateToday(new Date("2026-12-10T19:30:00.000Z"))).toBe("2026-12-11");
     expect(workUpdateToday(new Date("2026-12-10T10:00:00.000Z"))).toBe("2026-12-10");
+  });
+
+  it("shows stored rows with the corrected website name", () => {
+    // Only the list is corrected; the label keeps any value it does not know about.
+    expect(WORK_UPDATE_WEBSITES).toEqual(["BlueTeamers", "MySocLabs", "InfosecDairies"]);
+    expect(workUpdateWebsiteLabel("InfosecDiaries")).toBe("InfosecDairies");
+    expect(workUpdateWebsiteLabel("InfosecDairies")).toBe("InfosecDairies");
+    expect(workUpdateWebsiteLabel("BlueTeamers")).toBe("BlueTeamers");
+    expect(workUpdateWebsiteLabel("MySocLabs")).toBe("MySocLabs");
   });
 });

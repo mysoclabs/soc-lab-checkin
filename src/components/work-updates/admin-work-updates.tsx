@@ -30,6 +30,7 @@ import {
   formatWorkDate,
   formatWorkUpdateSubmitted,
   workUpdateToday,
+  workUpdateWebsiteLabel,
 } from "@/lib/work-updates";
 
 export function AdminWorkUpdates() {
@@ -55,7 +56,9 @@ export function AdminWorkUpdates() {
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
     return (updates ?? []).filter((row) => {
-      if (filterWebsite !== "all" && row.website !== filterWebsite) return false;
+      // Stored rows may still carry the legacy spelling, so both are matched by their label.
+      if (filterWebsite !== "all" && workUpdateWebsiteLabel(row.website) !== filterWebsite)
+        return false;
       if (filterDate && row.work_date !== filterDate) return false;
       if (!query) return true;
       return (
@@ -212,7 +215,9 @@ export function AdminWorkUpdates() {
                     <TableCell className="whitespace-nowrap">
                       {formatWorkDate(row.work_date)}
                     </TableCell>
-                    <TableCell className="whitespace-nowrap">{row.website}</TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {workUpdateWebsiteLabel(row.website)}
+                    </TableCell>
                     <TableCell className="max-w-xs">
                       <span className="line-clamp-2 text-muted-foreground">
                         {row.work_description}
