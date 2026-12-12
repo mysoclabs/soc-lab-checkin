@@ -7,7 +7,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { Database } from "@/integrations/supabase/types";
-import { formatWorkDate, formatWorkUpdateSubmitted } from "@/lib/work-updates";
+import {
+  formatWorkDate,
+  formatWorkUpdateSubmitted,
+  workUpdateWebsiteLabel,
+} from "@/lib/work-updates";
 import { cn } from "@/lib/utils";
 
 export type WorkUpdateRow = Database["public"]["Tables"]["work_updates"]["Row"];
@@ -49,7 +53,7 @@ export function WorkUpdateDetailsDialog({
           <DialogTitle>Work update details</DialogTitle>
           <DialogDescription>
             {row
-              ? `${showEmployee ? `${row.employee_name} · ` : ""}${formatWorkDate(row.work_date)} · ${row.website}`
+              ? `${showEmployee ? `${row.employee_name} · ` : ""}${formatWorkDate(row.work_date)} · ${workUpdateWebsiteLabel(row.website)}`
               : ""}
           </DialogDescription>
         </DialogHeader>
@@ -61,7 +65,7 @@ export function WorkUpdateDetailsDialog({
                 <Detail label="Employee ID" value={row.employee_code} mono />
               )}
               <Detail label="Work date" value={formatWorkDate(row.work_date)} />
-              <Detail label="Website / Project" value={row.website} />
+              <Detail label="Website / Project" value={workUpdateWebsiteLabel(row.website)} />
               <Detail label="Branch pushed" value={row.branch_pushed ? "Yes" : "No"} />
               {row.branch_pushed && (
                 <Detail label="Branch name" value={row.branch_name ?? "—"} mono />

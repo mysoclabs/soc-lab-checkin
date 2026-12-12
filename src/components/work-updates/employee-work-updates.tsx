@@ -43,6 +43,7 @@ import {
   formatWorkUpdateSubmitted,
   validateWorkUpdate,
   workUpdateToday,
+  workUpdateWebsiteLabel,
   type WorkUpdateErrors,
   type WorkUpdateWebsite,
 } from "@/lib/work-updates";
@@ -359,7 +360,9 @@ export function EmployeeWorkUpdates() {
                     <TableCell className="whitespace-nowrap">
                       {formatWorkDate(row.work_date)}
                     </TableCell>
-                    <TableCell className="whitespace-nowrap">{row.website}</TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {workUpdateWebsiteLabel(row.website)}
+                    </TableCell>
                     <TableCell className="max-w-xs">
                       <span className="line-clamp-2 text-muted-foreground">
                         {row.work_description}

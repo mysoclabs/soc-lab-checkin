@@ -2,8 +2,21 @@ import { format, parseISO } from "date-fns";
 import { formatInTimeZone } from "date-fns-tz";
 
 // One submission represents one website's work for one day, so the list is a single choice.
-export const WORK_UPDATE_WEBSITES = ["BlueTeamers", "MySocLabs", "InfosecDiaries"] as const;
+export const WORK_UPDATE_WEBSITES = ["BlueTeamers", "MySocLabs", "InfosecDairies"] as const;
 export type WorkUpdateWebsite = (typeof WORK_UPDATE_WEBSITES)[number];
+
+/**
+ * Rows submitted before the "InfosecDairies" spelling was corrected still store the old label.
+ * They are kept as they are in the database and only displayed with the current name.
+ */
+const LEGACY_WORK_UPDATE_WEBSITE_NAMES: Record<string, WorkUpdateWebsite> = {
+  InfosecDiaries: "InfosecDairies",
+};
+
+/** The current label for a stored website value; anything already current is returned unchanged. */
+export function workUpdateWebsiteLabel(website: string): string {
+  return LEGACY_WORK_UPDATE_WEBSITE_NAMES[website] ?? website;
+}
 
 /** The org's single timezone, the same one the attendance module uses for calendar days. */
 export const WORK_UPDATE_TIMEZONE = "Asia/Kolkata";
