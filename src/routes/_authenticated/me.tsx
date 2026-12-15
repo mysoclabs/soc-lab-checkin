@@ -20,7 +20,6 @@ export const Route = createFileRoute("/_authenticated/me")({
 
 function MyProfilePage() {
   const { email, role } = useUserRole();
-  const [qrUrl, setQrUrl] = useState<string>("");
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
 
   const { data: employee, isLoading } = useQuery({
@@ -32,10 +31,24 @@ function MyProfilePage() {
     },
   });
 
+  const employeeCode = employee?.student_id;
+  const hasEmployeeCode = typeof employeeCode === "string" && employeeCode.trim().length > 0;
+  const { data: qrUrl, isLoading: isQrLoading } = useQuery({
+    queryKey: ["profile-qr", employeeCode],
+    enabled: hasEmployeeCode && typeof document !== "undefined",
+    retry: false,
+    queryFn: async () => {
+      if (!hasEmployeeCode) return null;
+      return QRCode.toDataURL(employeeCode, {
+        width: 320,
+        margin: 2,
+        color: { dark: "#0b1220", light: "#ffffff" },
+      });
+    },
+  });
+
   useEffect(() => {
     if (!employee) return;
-    QRCode.toDataURL(employee.student_id, { width: 320, margin: 2, color: { dark: "#0b1220", light: "#ffffff" } })
-      .then(setQrUrl).catch(console.error);
     if (employee.photo_url) {
       supabase.storage.from("employee-photos").createSignedUrl(employee.photo_url, 3600)
         .then(({ data }) => setPhotoUrl(data?.signedUrl ?? null));
@@ -97,7 +110,9 @@ function MyProfilePage() {
               </div>
               <div className="flex flex-col items-center gap-2">
                 {qrUrl && <img src={qrUrl} alt="Employee QR" className="h-44 w-44 rounded-lg border border-border bg-white p-2" />}
-                <p className="text-xs text-muted-foreground">Show this QR to check in</p>
+                <p className="text-xs text-muted-foreground">
+                  {qrUrl ? "Show this QR to check in" : isQrLoading ? "Generating QR code…" : "Check-in QR code unavailable"}
+                </p>
               </div>
             </div>
           )}
