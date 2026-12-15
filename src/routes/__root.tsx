@@ -53,6 +53,11 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void; inf
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
             onClick={() => {
+              // A failed import stays cached in the current document until it reloads.
+              if (/failed to fetch dynamically imported module|error loading dynamically imported module|importing a module script failed|unable to preload css/i.test(error.message)) {
+                window.location.reload();
+                return;
+              }
               router.invalidate();
               reset();
             }}
