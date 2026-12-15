@@ -254,13 +254,17 @@ function PipDashboard() {
     }
     return next;
   }, [checkins, today]);
-  const focusOptions = [...new Set(plans.flatMap((pip) => pip.focus_areas))].sort((a, b) => a.localeCompare(b));
-  const ownerOptions = [...new Set(plans.map((pip) => pip.hr_owner_email))].sort((a, b) => a.localeCompare(b));
+  const focusOptions = [...new Set(plans.flatMap((pip) => pip.focus_areas))]
+    .filter((focus) => typeof focus === "string" && focus.trim())
+    .sort((a, b) => a.localeCompare(b));
+  const ownerOptions = [...new Set(plans.map((pip) => pip.hr_owner_email))]
+    .filter((owner) => typeof owner === "string" && owner.trim())
+    .sort((a, b) => a.localeCompare(b));
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return plans.filter((pip) => {
       const matchesSearch = !q || [pip.employee_name, pip.employee_email, pip.hr_owner_email, ...pip.focus_areas]
-        .some((value) => value.toLowerCase().includes(q));
+        .some((value) => typeof value === "string" && value.toLowerCase().includes(q));
       return matchesSearch
         && (statusFilter === "all" || pip.status === statusFilter)
         && (focusFilter === "all" || pip.focus_areas.includes(focusFilter))
@@ -407,6 +411,11 @@ function PipDashboard() {
           </div>
         </div>
 
+        {(goalsQuery.isError || checkinsQuery.isError) && (
+          <p role="status" className="text-sm text-destructive">
+            Some goal or review data could not be loaded. Ratings and review dates may be incomplete.
+          </p>
+        )}
         <Card>
           <CardContent className="p-0">
             <div className="overflow-x-auto">
